@@ -27,6 +27,9 @@
   --pm-5: #5a3d7a;
 
   --font: 'Schibsted Grotesk Variable', system-ui, sans-serif;
+  --mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  --code-bg: #f7f8f5;
+  --code-ink: #1b1f3b;
   /* Type scale (ratio ~1.25, base 15px) */
   --t-xs: 0.75rem;
   --t-sm: 0.8125rem;
@@ -74,6 +77,8 @@
     --pm-3: #93b2ec;
     --pm-4: #dbb466;
     --pm-5: #bea0ea;
+    --code-bg: #0f1226;
+    --code-ink: #e4e6ee;
     color-scheme: dark;
   }
 }
@@ -211,4 +216,169 @@ dialog::backdrop {
     transition: none !important;
     animation: none !important;
   }
+}
+
+/* ------------------------------------------------------------------------
+   Rendered letters (Markdown) and highlighted code
+   ------------------------------------------------------------------------ */
+.md {
+  white-space: normal;
+}
+.md > :first-child {
+  margin-top: 0;
+}
+.md > :last-child {
+  margin-bottom: 0;
+}
+.md p {
+  margin: 0 0 0.5em;
+}
+.md h1,
+.md h2,
+.md h3,
+.md h4,
+.md h5,
+.md h6 {
+  margin: 0.4em 0 0.35em;
+  font-size: 1.08em;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.md h1 {
+  font-size: 1.22em;
+}
+.md ul,
+.md ol {
+  margin: 0.2em 0 0.5em;
+  padding-left: 1.35em;
+}
+.md li + li {
+  margin-top: 0.15em;
+}
+.md blockquote {
+  margin: 0.3em 0 0.5em;
+  padding: 0.1em 0 0.1em 0.8em;
+  border-left: 3px solid currentColor;
+  opacity: 0.85;
+}
+.md a {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+  overflow-wrap: anywhere;
+}
+.md hr {
+  border: none;
+  border-top: 1px solid currentColor;
+  opacity: 0.3;
+  margin: 0.6em 0;
+}
+.md table {
+  border-collapse: collapse;
+  margin: 0.3em 0 0.5em;
+  font-size: 0.94em;
+  display: block;
+  overflow-x: auto;
+}
+.md th,
+.md td {
+  padding: 0.3em 0.6em;
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  text-align: left;
+}
+.md :not(pre) > code {
+  padding: 0.08em 0.35em;
+  border-radius: 5px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font-family: var(--mono);
+  font-size: 0.9em;
+}
+.md figure.code {
+  margin: 0.35em 0 0.5em;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--code-bg);
+  color: var(--code-ink);
+  border: 1px solid var(--rule);
+  max-width: min(40rem, 70vw);
+}
+.md figure.code figcaption {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.3rem 0.4rem 0.3rem 0.75rem;
+  border-bottom: 1px solid var(--rule);
+  font-size: var(--t-xs);
+  font-weight: 600;
+  color: var(--graphite);
+}
+.md .copy-code {
+  border: none;
+  background: none;
+  padding: 0.15rem 0.5rem;
+  border-radius: 6px;
+  font: inherit;
+  color: var(--graphite);
+  cursor: pointer;
+}
+.md .copy-code:hover {
+  background: var(--fog);
+  color: var(--code-ink);
+}
+.md pre {
+  margin: 0;
+  padding: 0.7rem 0.85rem;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 0.84rem;
+  line-height: 1.5;
+  tab-size: 2;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-built_in,
+.hljs-type,
+.hljs-literal {
+  color: var(--pm-3);
+  font-weight: 600;
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-addition,
+.hljs-template-tag {
+  color: var(--pm-1);
+}
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-variable.constant_ {
+  color: var(--pm-4);
+}
+.hljs-title,
+.hljs-title.function_,
+.hljs-section,
+.hljs-name {
+  color: var(--pm-5);
+  font-weight: 600;
+}
+.hljs-attr,
+.hljs-attribute,
+.hljs-tag,
+.hljs-deletion,
+.hljs-meta,
+.hljs-selector-class,
+.hljs-selector-id {
+  color: var(--pm-2);
+}
+.hljs-comment,
+.hljs-quote {
+  color: var(--graphite);
+  font-style: italic;
+}
+.hljs-emphasis {
+  font-style: italic;
+}
+.hljs-strong {
+  font-weight: 700;
 }

@@ -7,6 +7,7 @@
   import Composer from './Composer.svelte'
   import { calls, startCall } from './calls.svelte'
   import AttachmentView from './AttachmentView.svelte'
+  import { renderMarkdown, onMarkdownClick } from './markdown'
   import { dayLabel, formatTime } from './time'
 
   let { conv, onBack }: { conv: Conversation; onBack: () => void } = $props()
@@ -133,7 +134,8 @@
     <p class="banner" role="alert">{contact.identityWarning} Compare safety codes again before sending anything sensitive.</p>
   {/if}
 
-  <div class="scroll" bind:this={scroller}>
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+    <div class="scroll" bind:this={scroller} onclick={onMarkdownClick}>
     {#if conv.messages.length === 0}
       <div class="first">
         <p>This conversation is end-to-end encrypted. Only {contact ? contactName(contact, conv.relayId) : 'they'} can open your letters.</p>
@@ -149,7 +151,7 @@
           {:else}
           <li class="msg {m.from}" class:pending={m.state === 'sending'}>
             {#if m.attachment}<AttachmentView a={m.attachment} convId={conv.id} msgId={m.id} mine={m.from === 'me'} />{/if}
-                {#if m.text || !m.attachment}<div class="bubble">{m.text}</div>{/if}
+                {#if m.text || !m.attachment}<div class="bubble md">{@html renderMarkdown(m.text)}</div>{/if}
             <div class="meta">
               <span class="tabular">{formatTime(m.at)}</span>
               {#if m.from === 'me' && m.state !== 'sent'}
@@ -527,9 +529,9 @@
   .bubble {
     padding: 0.6rem 0.9rem;
     border-radius: 16px;
-    white-space: pre-wrap;
     overflow-wrap: anywhere;
     line-height: 1.45;
+    min-width: 0;
   }
   .them .bubble {
     background: var(--bubble);
