@@ -1,17 +1,25 @@
 <script lang="ts">
-  import { app, relayById, addressOf, contactName, profileOf, startConversation, markRead, eraseEverything, removeRelay } from './app.svelte'
+  import { app, relayById, addressOf, contactName, profileOf, memberName, startConversation, createGroup, markRead, eraseEverything, removeRelay } from './app.svelte'
   import Postmark from './Postmark.svelte'
   import Avatar from './Avatar.svelte'
   import ProfileEditor from './ProfileEditor.svelte'
   import Fingerprint from './Fingerprint.svelte'
   import RelaySetup from './RelaySetup.svelte'
   import ConversationView from './ConversationView.svelte'
+  import GroupView from './GroupView.svelte'
+  import GroupMark from './GroupMark.svelte'
   import { formatWhen } from './time'
 
   let addDialog = $state<HTMLDialogElement>()
   let relayDialog = $state<HTMLDialogElement>()
   let profileDialog = $state<HTMLDialogElement>()
   let profileKey = $state(0)
+  let groupDialog = $state<HTMLDialogElement>()
+  let gName = $state('')
+  let gInput = $state('')
+  let gMembers = $state<string[]>([])
+  let gError = $state('')
+  let gBusy = $state(false)
   let setupKey = $state(0)
   let setupResume = $state<string | null>(null)
   let to = $state('')
@@ -37,6 +45,39 @@
     setupResume = resume
     setupKey++
     addDialog?.showModal()
+  }
+
+  function openNewGroup() {
+    gName = ''
+    gInput = ''
+    gMembers = []
+    gError = ''
+    groupDialog?.showModal()
+  }
+
+  function addMemberChip(e?: Event) {
+    e?.preventDefault()
+    const v = gInput.trim().replace(/,$/, '')
+    if (!v) return
+    const full = v.includes('@') || !relay ? v : `${v}@${relay.host}`
+    if (!gMembers.includes(full)) gMembers = [...gMembers, full]
+    gInput = ''
+  }
+
+  async function makeGroup(e: SubmitEvent) {
+    e.preventDefault()
+    if (!relay) return
+    if (gInput.trim()) addMemberChip()
+    gBusy = true
+    gError = ''
+    try {
+      await createGroup(relay.id, gName, gMembers)
+      groupDialog?.close()
+    } catch (err) {
+      gError = err instanceof Error ? err.message : String(err)
+    } finally {
+      gBusy = false
+    }
   }
 
   function editProfile() {
@@ -77,6 +118,11 @@
   function preview(c: (typeof conversations)[number]): string {
     const last = c.messages[c.messages.length - 1]
     if (!last) return 'No letters yet'
+    if (last.from === 'event') return last.text
+    if (c.groupId && last.from === 'them') {
+      const g = app.vault.groups[c.groupId]
+      return `${memberName(g?.state.members.find((m) => m.account_id === last.sender), last.sender)}: ${last.text}`
+    }
     return (last.from === 'me' ? 'You: ' : '') + last.text
   }
 </script>
@@ -117,7 +163,12 @@
       {#if relay.account}
         <form class="write" onsubmit={write}>
           <label class="visually-hidden" for="to">Write to an address</label>
-          <input id="to" name="to" class="field" bind:value={to} placeholder="Write to name@{relay.host}" spellcheck="false" autocomplete="off" />
+          <div class="write-row">
+            <input id="to" name="to" class="field" bind:value={to} placeholder="Write to name@{relay.host}" spellcheck="false" autocomplete="off" />
+            <button type="button" class="new-group" onclick={openNewGroup} title="New group" aria-label="New group">
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="9" cy="9" r="3.2" fill="none" stroke="currentColor" stroke-width="1.7" /><path d="M3.5 18.5c.6-3 2.8-4.6 5.5-4.6s4.9 1.6 5.5 4.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /><path d="M18 8v6M15 11h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg>
+            </button>
+          </div>
           {#if toError}<p class="error" role="alert">{toError}</p>{/if}
           {#if toBusy}<p class="muted small">Looking up keys…</p>{/if}
         </form>
@@ -144,10 +195,14 @@
                     markRead(c.id)
                   }}
                 >
-                  <Avatar id={c.contactId} url={profileOf(contact, c.relayId)?.avatarUrl} size={40} />
+                  {#if c.groupId && app.vault.groups[c.groupId]}
+                    <GroupMark group={app.vault.groups[c.groupId]} size={40} />
+                  {:else}
+                    <Avatar id={c.contactId} url={profileOf(contact, c.relayId)?.avatarUrl} size={40} />
+                  {/if}
                   <span class="conv-main">
                     <span class="conv-top">
-                      <span class="name">{contact ? contactName(contact, c.relayId) : 'Unknown'}</span>
+                      <span class="name"><bdi>{c.groupId ? (app.vault.groups[c.groupId]?.state.name ?? 'Group') : contact ? contactName(contact, c.relayId) : 'Unknown'}</bdi></span>
                       <span class="when tabular">{formatWhen(c.updatedAt)}</span>
                     </span>
                     <span class="conv-bottom">
@@ -172,7 +227,11 @@
 
   <section class="main">
     {#if open}
-      <ConversationView conv={open} onBack={() => (app.selectedConversation = null)} />
+      {#if open.groupId}
+        {#key open.id}<GroupView conv={open} onBack={() => (app.selectedConversation = null)} />{/key}
+      {:else}
+        {#key open.id}<ConversationView conv={open} onBack={() => (app.selectedConversation = null)} />{/key}
+      {/if}
     {:else}
       <div class="placeholder">
         <p>Choose a letter, or write to someone by their address.</p>
@@ -241,6 +300,39 @@
   {/if}
 </dialog>
 
+<dialog bind:this={groupDialog}>
+  <form class="dialog-body newgroup" onsubmit={makeGroup}>
+    <h2>New group</h2>
+    <p class="muted small">
+      Up to 256 people. Everyone you add sees who else is in it. You can reach people on relays where you have an account.
+    </p>
+    <label class="stack-label">
+      <span class="label">Name</span>
+      <input class="field" name="gname" bind:value={gName} maxlength="64" placeholder="Book club" autocomplete="off" />
+    </label>
+    <div class="stack-label">
+      <label class="label" for="gmember">People</label>
+      {#if gMembers.length}
+        <ul class="chips">
+          {#each gMembers as a (a)}
+            <li><span>{a}</span><button type="button" aria-label="Remove {a}" onclick={() => (gMembers = gMembers.filter((x) => x !== a))}>×</button></li>
+          {/each}
+        </ul>
+      {/if}
+      <div class="chip-row">
+        <input id="gmember" name="gmember" class="field" bind:value={gInput} placeholder="name@{relay?.host ?? 'relay'}" spellcheck="false" autocomplete="off"
+          onkeydown={(e) => { if (e.key === 'Enter' || e.key === ',') addMemberChip(e) }} />
+        <button type="button" class="btn quiet small-btn" onclick={() => addMemberChip()} disabled={!gInput.trim()}>Add</button>
+      </div>
+    </div>
+    {#if gError}<p class="error" role="alert">{gError}</p>{/if}
+    <div class="row">
+      <button class="btn" disabled={gBusy || !gName.trim() || (gMembers.length === 0 && !gInput.trim())}>{gBusy ? 'Creating and sending keys…' : 'Create group'}</button>
+      <button type="button" class="btn quiet" onclick={() => groupDialog?.close()}>Cancel</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog bind:this={profileDialog}>
   <div class="dialog-body">
     {#key profileKey}
@@ -250,6 +342,81 @@
 </dialog>
 
 <style>
+  .write-row {
+    display: flex;
+    gap: 0.5rem;
+  }
+  .write-row .field {
+    flex: 1;
+    min-width: 0;
+  }
+  .new-group {
+    flex: none;
+    width: 2.5rem;
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--rule-strong);
+    border-radius: var(--radius-s);
+    background: none;
+    color: var(--graphite);
+    cursor: pointer;
+  }
+  .new-group:hover {
+    color: var(--ink);
+    border-color: var(--ink);
+  }
+  .newgroup {
+    display: grid;
+    gap: 1.1rem;
+  }
+  .newgroup h2 {
+    font-size: var(--t-lg);
+    font-weight: 650;
+  }
+  .stack-label {
+    display: grid;
+    gap: 0.4rem;
+  }
+  .chips {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+  .chips li {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.25rem 0.35rem 0.25rem 0.7rem;
+    border-radius: 999px;
+    background: var(--fog);
+    font-size: var(--t-sm);
+    font-weight: 600;
+  }
+  .chips button {
+    border: none;
+    background: none;
+    width: 1.4rem;
+    height: 1.4rem;
+    border-radius: 50%;
+    cursor: pointer;
+    color: var(--graphite);
+    font-size: 1rem;
+    line-height: 1;
+  }
+  .chips button:hover {
+    background: var(--rule);
+    color: var(--ink);
+  }
+  .chip-row {
+    display: flex;
+    gap: 0.5rem;
+  }
+  .chip-row .field {
+    flex: 1;
+  }
   .me {
     display: flex;
     align-items: center;

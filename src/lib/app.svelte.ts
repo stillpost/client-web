@@ -3,7 +3,7 @@
 import { core, fromHex, now, Op, toHex } from './core'
 import { createPasskey } from './passkey'
 import { control, fetchDescriptor, normalizeUrl, RelayError } from './relay'
-import type { AvatarRef, Contact, Conversation, Identity, Message, Prekey, ProfileView, Relay, RelayInfo, Vault } from './types'
+import type { AvatarRef, Contact, Conversation, Group, GroupMember, GroupState, Identity, Message, Prekey, ProfileView, ReceivingChain, Relay, RelayInfo, SendingChain, Vault } from './types'
 import { emptyVault } from './types'
 import { eraseVault, loadVault, saveVault } from './vault'
 
@@ -26,6 +26,10 @@ const persist = () => saveVault(app.vault)
 export async function boot() {
   try {
     app.vault = await loadVault()
+    // Vaults written before groups existed.
+    app.vault.groups ??= {}
+    app.vault.orphanChains ??= []
+    app.vault.heldTexts ??= []
   } catch (e) {
     app.loadError = `Local data couldn't be decrypted on this device (${String(e)}).`
   }
@@ -493,6 +497,431 @@ async function deliver(relay: Relay, contact: Contact, m: Message) {
   await persist()
 }
 
+
+// ---------------------------------------------------------------------------
+// Groups (extension 1, specification §32.1)
+// ---------------------------------------------------------------------------
+
+const CT_GROUP_STATE = 64
+const CT_SENDER_KEY = 65
+const ROTATE_AFTER_MESSAGES = 1000
+const ROTATE_AFTER_SEC = 7 * 86400
+const HELD_TTL_SEC = 7 * 86400
+
+export const groupConvId = (groupId: string) => `group:${groupId}`
+const myAccount = () => app.vault.identity?.account_id ?? ''
+
+export function isAdmin(g: Group, account = myAccount()): boolean {
+  return g.state.members.some((m) => m.account_id === account && m.role === 1)
+}
+
+/** Display name for a group member: nickname, published name, or address. */
+export function memberName(m: GroupMember | undefined, fallbackAccount?: string): string {
+  if (!m) {
+    // Former members keep their name on past letters.
+    const c = fallbackAccount ? app.vault.contacts[fallbackAccount] : undefined
+    if (c) return contactName(c)
+    return fallbackAccount ? fallbackAccount.slice(0, 10) : 'Someone'
+  }
+  if (m.account_id === myAccount()) return 'You'
+  const c = app.vault.contacts[m.account_id]
+  if (c) return contactName(c, m.server_id)
+  return shortAddress(`${m.username}@${m.host}`)
+}
+
+/** Members this device cannot reach: their relay holds no account of ours
+ * (relay-local delivery, §19.2). */
+export function unreachable(g: Group): GroupMember[] {
+  return g.state.members.filter((m) => m.account_id !== myAccount() && !relayById(m.server_id)?.account)
+}
+
+function groupEvent(g: Group, text: string, at = now()) {
+  const conv = app.vault.conversations[groupConvId(g.id)]
+  if (!conv) return
+  conv.messages.push({ id: `event-${crypto.randomUUID()}`, from: 'event', text, at, state: 'received' })
+  conv.updatedAt = Math.max(conv.updatedAt, at)
+}
+
+/** Sends pairwise extension content (64/65) to every verified device of a
+ * member, on the relay the member is addressed on. Returns false when the
+ * member can't be reached from here. */
+async function sendPairwise(g: Group, member: GroupMember, contentType: number, body: string): Promise<boolean> {
+  const relay = relayById(member.server_id)
+  if (!relay?.account) return false
+  const id = await identity()
+  const b = await lookup(relay, `${member.username}@${relay.host}`)
+  if (b.account_id !== member.account_id) throw new RelayError('UNTRUSTED_CONTACT', `${member.username}@${relay.host} now belongs to a different account.`)
+  const contact = upsertContact(relay, b.account_id, b.root_spki, member.username)
+  void ingestProfile(relay, contact, b.profile)
+  g.devices[member.account_id] = b.devices.map((d) => d.device_id)
+  const envelopes: string[] = []
+  for (const d of b.devices.filter((d) => d.prekey_spki)) {
+    const sealed = await core<{ envelope: string }>('seal_extension', {
+      identity: id,
+      to: { account_id: b.account_id, device_id: d.device_id, prekey_spki: d.prekey_spki, server_id: relay.id },
+      content_type: contentType,
+      conversation_id: g.id,
+      body,
+      now: now(),
+      ttl: MESSAGE_TTL,
+    })
+    envelopes.push(sealed.envelope)
+  }
+  if (envelopes.length === 0) return false
+  const res = await control<{ results: { status_name: string }[] }>(id, relay.info, relay.url, Op.send, { envelopes })
+  return res.results.some((r) => r.status_name === 'OK')
+}
+
+async function others(g: Group, fn: (m: GroupMember) => Promise<unknown>) {
+  await Promise.allSettled(g.state.members.filter((m) => m.account_id !== myAccount()).map(fn))
+}
+
+/** Replaces this device's sending chain and hands it to every member. */
+async function rotateChain(g: Group) {
+  const chain = await core<SendingChain>('group_new_chain', { group_id: g.id, epoch: g.state.epoch })
+  g.myChain = { ...chain, createdAt: now() }
+  g.needsRotation = false
+  await persist() // the key exists locally before anyone can use it
+  const body = await core<string>('group_sender_key', { chain: g.myChain })
+  await others(g, (m) => sendPairwise(g, m, CT_SENDER_KEY, body))
+}
+
+async function encodeState(st: Omit<GroupState, 'prev_hash'> & { prev_hash?: string | null }) {
+  return core<{ payload: string; hash: string; state: GroupState }>('group_encode_state', { state: st })
+}
+
+/** Creates a group on a relay with the given member addresses. */
+export async function createGroup(relayId: string, name: string, addresses: string[]): Promise<string> {
+  const home = relayById(relayId)
+  if (!home?.account) throw new Error('Create an account on this relay first.')
+  const members: GroupMember[] = [{ account_id: myAccount(), server_id: home.id, host: home.host, username: home.account.username, role: 1 }]
+  for (const raw of addresses) {
+    const address = raw.includes('@') ? raw.trim() : `${raw.trim()}@${home.host}`
+    const relay = relayForAddress(address)
+    const user = address.slice(0, address.lastIndexOf('@'))
+    const b = await lookup(relay, address)
+    if (b.account_id === myAccount() || members.some((m) => m.account_id === b.account_id)) continue
+    const c = upsertContact(relay, b.account_id, b.root_spki, user)
+    await ingestProfile(relay, c, b.profile)
+    members.push({ account_id: b.account_id, server_id: relay.id, host: relay.host, username: user, role: 0 })
+  }
+  if (members.length < 2) throw new Error('Add at least one other person.')
+  const group_id = await core<string>('random_id', { len: 48 })
+  const enc = await encodeState({ group_id, epoch: 0, name, members, created_at: now() })
+  const g: Group = { id: group_id, relayId, state: enc.state, payload: enc.payload, hash: enc.hash, chains: {}, devices: {} }
+  app.vault.groups[group_id] = g
+  app.vault.conversations[groupConvId(group_id)] = { id: groupConvId(group_id), relayId, contactId: '', groupId: group_id, messages: [], unread: 0, updatedAt: now() }
+  groupEvent(app.vault.groups[group_id], `You created “${enc.state.name}”.`)
+  app.selectedRelay = relayId
+  app.selectedConversation = groupConvId(group_id)
+  await persist()
+  const live = app.vault.groups[group_id]
+  await others(live, (m) => sendPairwise(live, m, CT_GROUP_STATE, live.payload))
+  await rotateChain(live)
+  await persist()
+  return groupConvId(group_id)
+}
+
+/** Admin: publishes the next state (§32.1.3) and applies it locally. */
+async function commitState(g: Group, next: { name?: string; members?: GroupMember[] }) {
+  if (!isAdmin(g)) throw new Error('Only group admins can change the group.')
+  const before = g.state.members
+  const enc = await encodeState({
+    group_id: g.id,
+    epoch: g.state.epoch + 1,
+    prev_hash: g.hash,
+    name: next.name ?? g.state.name,
+    members: next.members ?? g.state.members,
+    created_at: g.state.created_at,
+  })
+  g.parentPayload = g.payload
+  g.payload = enc.payload
+  g.hash = enc.hash
+  g.state = enc.state
+  const removed = before.filter((m) => !enc.state.members.some((n) => n.account_id === m.account_id))
+  if (removed.length) {
+    g.needsRotation = true
+    for (const m of removed) for (const [cid, ch] of Object.entries(g.chains)) if (ch.owner_account === m.account_id) delete g.chains[cid]
+  }
+  await persist()
+  // Everyone in the new state, and everyone removed, learns the change.
+  await Promise.allSettled([...enc.state.members, ...removed].filter((m) => m.account_id !== myAccount()).map((m) => sendPairwise(g, m, CT_GROUP_STATE, enc.payload)))
+  if (removed.length) await rotateChain(g)
+  else if (g.myChain) {
+    const body = await core<string>('group_sender_key', { chain: g.myChain })
+    const added = enc.state.members.filter((m) => !before.some((b) => b.account_id === m.account_id))
+    await Promise.allSettled(added.map((m) => sendPairwise(g, m, CT_SENDER_KEY, body)))
+  }
+  await persist()
+}
+
+export async function addToGroup(groupId: string, address: string) {
+  const g = app.vault.groups[groupId]
+  const home = relayById(g.relayId)!
+  const full = address.includes('@') ? address.trim() : `${address.trim()}@${home.host}`
+  const relay = relayForAddress(full)
+  const user = full.slice(0, full.lastIndexOf('@'))
+  const b = await lookup(relay, full)
+  if (g.state.members.some((m) => m.account_id === b.account_id)) throw new Error('Already in the group.')
+  const c = upsertContact(relay, b.account_id, b.root_spki, user)
+  await ingestProfile(relay, c, b.profile)
+  const member: GroupMember = { account_id: b.account_id, server_id: relay.id, host: relay.host, username: user, role: 0 }
+  await commitState(g, { members: [...g.state.members, member] })
+  groupEvent(g, `You added ${memberName(member)}.`)
+  await persist()
+}
+
+export async function removeFromGroup(groupId: string, account: string) {
+  const g = app.vault.groups[groupId]
+  const m = g.state.members.find((x) => x.account_id === account)
+  if (!m) return
+  const name = memberName(m)
+  await commitState(g, { members: g.state.members.filter((x) => x.account_id !== account) })
+  groupEvent(g, `You removed ${name}. Everyone's keys were replaced, so they can't read anything new.`)
+  await persist()
+}
+
+export async function setAdmin(groupId: string, account: string, admin: boolean) {
+  const g = app.vault.groups[groupId]
+  await commitState(g, { members: g.state.members.map((m) => (m.account_id === account ? { ...m, role: admin ? 1 : 0 } : m)) })
+}
+
+export async function renameGroup(groupId: string, name: string) {
+  const g = app.vault.groups[groupId]
+  if (name.trim() === g.state.name) return
+  await commitState(g, { name: name.trim() })
+  groupEvent(g, `You renamed the group “${g.state.name}”.`)
+  await persist()
+}
+
+export async function deleteGroupLocally(groupId: string) {
+  delete app.vault.groups[groupId]
+  delete app.vault.conversations[groupConvId(groupId)]
+  if (app.selectedConversation === groupConvId(groupId)) app.selectedConversation = null
+  await persist()
+}
+
+/** Sends a group text: one encryption, one envelope per member device. */
+export async function sendGroup(convId: string, text: string, existing?: Message) {
+  const conv = app.vault.conversations[convId]
+  const g = conv?.groupId ? app.vault.groups[conv.groupId] : undefined
+  if (!conv || !g || g.removed) return
+  const body = text.trim()
+  if (!body) return
+  let m = existing
+  if (!m) {
+    conv.messages.push({ id: `local-${crypto.randomUUID()}`, from: 'me', sender: myAccount(), text: body, at: now(), state: 'sending' })
+    conv.updatedAt = now()
+    m = conv.messages[conv.messages.length - 1]
+    await persist()
+  }
+  try {
+    const id = await identity()
+    const c = g.myChain
+    if (!c || g.needsRotation || c.epoch > g.state.epoch || c.iteration >= ROTATE_AFTER_MESSAGES || now() - c.createdAt > ROTATE_AFTER_SEC) await rotateChain(g)
+    // Recipient devices per member, grouped by the relay we reach them on.
+    const byRelay = new Map<string, { account_id: string; device_id: string; server_id: string }[]>()
+    const missed: string[] = []
+    for (const mem of g.state.members) {
+      if (mem.account_id === myAccount()) continue
+      const relay = relayById(mem.server_id)
+      if (!relay?.account) {
+        missed.push(`${memberName(mem)} (add ${mem.host})`)
+        continue
+      }
+      let devs = g.devices[mem.account_id]
+      if (!devs?.length) {
+        const b = await lookup(relay, `${mem.username}@${relay.host}`)
+        devs = g.devices[mem.account_id] = b.devices.map((d) => d.device_id)
+      }
+      const list = byRelay.get(relay.id) ?? []
+      for (const d of devs) list.push({ account_id: mem.account_id, device_id: d, server_id: relay.id })
+      byRelay.set(relay.id, list)
+    }
+    const recipients = [...byRelay.values()].flat()
+    if (recipients.length === 0) throw new RelayError('UNREACHABLE', missed.length ? `Nobody here is reachable: ${missed.join(', ')}.` : 'There is nobody else in this group.')
+    const sealed = await core<{ envelopes: { envelope: string; message_id: string; server_id: string }[]; chain: SendingChain }>('seal_group', {
+      identity: id,
+      chain: g.myChain,
+      text: body,
+      recipients,
+      now: now(),
+      ttl: MESSAGE_TTL,
+    })
+    // Persist the advanced chain before anything leaves: no key is reused.
+    g.myChain = { ...g.myChain!, ...sealed.chain }
+    await persist()
+    let ok = 0
+    for (const [relayId] of byRelay) {
+      const relay = relayById(relayId)!
+      const envs = sealed.envelopes.filter((e) => e.server_id === relayId).map((e) => e.envelope)
+      const res = await control<{ results: { status_name: string }[] }>(id, relay.info, relay.url, Op.send, { envelopes: envs })
+      ok += res.results.filter((r) => r.status_name === 'OK').length
+    }
+    if (ok === 0) throw new RelayError('FAILED', 'No member’s relay accepted the letter.')
+    m.id = sealed.envelopes[0].message_id
+    m.state = 'sent'
+    m.detail = missed.length ? `Not delivered to ${missed.join(', ')}.` : undefined
+  } catch (e) {
+    m.state = 'failed'
+    m.detail = e instanceof Error ? e.message : String(e)
+  }
+  await persist()
+}
+
+export async function retryGroup(convId: string, messageId: string) {
+  const m = app.vault.conversations[convId]?.messages.find((x) => x.id === messageId)
+  if (!m) return
+  m.state = 'sending'
+  m.detail = undefined
+  await sendGroup(convId, m.text, m)
+}
+
+interface Opened {
+  message_id: string
+  sender_account_id: string
+  sender_device_id: string
+  sender_username: string
+  sender_root_spki: string
+  conversation_id: string
+  content_type: number
+  text: string | null
+  body: string | null
+  created_at: number
+  prekey_ski: string
+}
+
+/** Group state from a member (content type 64). */
+async function receiveGroupState(relay: Relay, msg: Opened) {
+  const existing = app.vault.groups[msg.conversation_id]
+  const res = await core<{ accepted: boolean; reason: string; state: GroupState; hash: string; payload: string }>('group_accept_state', {
+    current: existing?.payload ?? null,
+    parent: existing?.parentPayload ?? null,
+    payload: msg.body,
+    sender: msg.sender_account_id,
+    me: myAccount(),
+  })
+  if (!res.accepted) return
+  const by = res.state.members.find((m) => m.account_id === msg.sender_account_id) ?? existing?.state.members.find((m) => m.account_id === msg.sender_account_id)
+  if (!existing) {
+    const g: Group = { id: res.state.group_id, relayId: relay.id, state: res.state, payload: res.payload, hash: res.hash, chains: {}, devices: {}, addedBy: msg.sender_account_id }
+    for (const ch of app.vault.orphanChains.filter((c) => c.group_id === g.id)) g.chains[ch.chain_id] = ch
+    app.vault.orphanChains = app.vault.orphanChains.filter((c) => c.group_id !== g.id)
+    app.vault.groups[g.id] = g
+    app.vault.conversations[groupConvId(g.id)] ??= { id: groupConvId(g.id), relayId: relay.id, contactId: '', groupId: g.id, messages: [], unread: 0, updatedAt: msg.created_at }
+    const live = app.vault.groups[g.id]
+    groupEvent(live, `${memberName(by)} added you to “${res.state.name}”. You can see everyone in the member list; verify the people you don't know yet.`, msg.created_at)
+    app.vault.conversations[groupConvId(g.id)].unread++
+    await retryHeld()
+    return
+  }
+  const before = existing.state
+  if (res.reason !== 'fork_won') existing.parentPayload = existing.payload
+  existing.state = res.state
+  existing.payload = res.payload
+  existing.hash = res.hash
+  const added = res.state.members.filter((m) => !before.members.some((b) => b.account_id === m.account_id))
+  const gone = before.members.filter((m) => !res.state.members.some((n) => n.account_id === m.account_id))
+  const who = memberName(by)
+  if (before.name !== res.state.name) groupEvent(existing, `${who} renamed the group “${res.state.name}”.`, msg.created_at)
+  for (const m of added) groupEvent(existing, `${who} added ${memberName(m)}.`, msg.created_at)
+  for (const m of gone) {
+    if (m.account_id === myAccount()) {
+      existing.removed = true
+      existing.myChain = undefined
+      groupEvent(existing, `${who} removed you from the group. You won't receive anything new.`, msg.created_at)
+    } else {
+      groupEvent(existing, `${who} removed ${memberName(m)}.`, msg.created_at)
+      for (const [cid, ch] of Object.entries(existing.chains)) if (ch.owner_account === m.account_id) delete existing.chains[cid]
+    }
+  }
+  if (existing.removed) return
+  if (gone.length) existing.needsRotation = true
+  // New members need this device's current chain.
+  if (added.length && existing.myChain && !existing.needsRotation) {
+    const body = await core<string>('group_sender_key', { chain: existing.myChain })
+    void Promise.allSettled(added.filter((m) => m.account_id !== myAccount()).map((m) => sendPairwise(existing, m, CT_SENDER_KEY, body)))
+  }
+  if (existing.needsRotation) void rotateChain(existing)
+}
+
+/** Sender key from a member device (content type 65), bound to it. */
+async function receiveSenderKey(msg: Opened) {
+  const ch = await core<ReceivingChain>('group_parse_sender_key', { body: msg.body, owner_account: msg.sender_account_id, owner_device: msg.sender_device_id })
+  if (ch.group_id !== msg.conversation_id) return
+  ch.receivedAt = now()
+  const g = app.vault.groups[ch.group_id]
+  if (!g) {
+    app.vault.orphanChains = [...app.vault.orphanChains.filter((c) => c.chain_id !== ch.chain_id), ch].slice(-200)
+    return
+  }
+  if (!g.state.members.some((m) => m.account_id === ch.owner_account)) return
+  g.chains[ch.chain_id] = ch
+  // Keep only the newest few chains per device; old ones serve late texts.
+  const mine = Object.values(g.chains).filter((c) => c.owner_device === ch.owner_device).sort((a, b) => (b.receivedAt ?? 0) - (a.receivedAt ?? 0))
+  for (const old of mine.slice(3)) delete g.chains[old.chain_id]
+  await retryHeld()
+}
+
+/** Group text (content type 66). Returns true if handled (opened or held). */
+async function receiveGroupText(relay: Relay, item: FetchItem): Promise<boolean> {
+  const chainId = await core<string>('group_chain_of', { envelope: item.envelope })
+  const g = Object.values(app.vault.groups).find((x) => x.chains[chainId])
+  if (!g) {
+    if (!app.vault.heldTexts.some((h) => h.item.envelope === item.envelope)) app.vault.heldTexts.push({ chainId, relayId: relay.id, item, heldAt: now() })
+    return true
+  }
+  if (g.removed) return false
+  const out = await core<{ message_id: string; sender_account_id: string; text: string | null; created_at: number; chain: ReceivingChain }>('open_group', {
+    identity: await identity(),
+    item,
+    chains: Object.values(g.chains),
+    state: g.state,
+    now: now(),
+  })
+  g.chains[chainId] = { ...g.chains[chainId], ...out.chain }
+  const member = g.state.members.find((m) => m.account_id === out.sender_account_id)
+  const mrelay = member && relayById(member.server_id)
+  if (member && mrelay) {
+    const c = upsertContact(mrelay, out.sender_account_id, item.sender_root_spki, member.username)
+    await ingestProfile(mrelay, c, item.sender_profile)
+  }
+  const conv = app.vault.conversations[groupConvId(g.id)]
+  if (conv && !conv.messages.some((m) => m.id === out.message_id)) {
+    conv.messages.push({ id: out.message_id, from: 'them', sender: out.sender_account_id, text: out.text ?? '', at: out.created_at, state: 'received' })
+    conv.messages.sort((a, b) => a.at - b.at)
+    conv.updatedAt = Math.max(conv.updatedAt, out.created_at)
+    if (app.selectedConversation !== conv.id || document.hidden) conv.unread++
+  }
+  return true
+}
+
+let retrying = false
+async function retryHeld() {
+  if (retrying) return
+  retrying = true
+  try {
+    const keep = []
+    for (const h of app.vault.heldTexts) {
+      if (now() - h.heldAt > HELD_TTL_SEC) continue
+      const g = Object.values(app.vault.groups).find((x) => x.chains[h.chainId])
+      const relay = relayById(h.relayId)
+      if (!g || !relay) {
+        keep.push(h)
+        continue
+      }
+      try {
+        await receiveGroupText(relay, h.item)
+      } catch {
+        /* failed verification: drop */
+      }
+    }
+    app.vault.heldTexts = keep
+  } finally {
+    retrying = false
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Receiving
 // ---------------------------------------------------------------------------
@@ -528,21 +957,39 @@ export async function syncRelay(relay: Relay) {
     let changed = false
     for (const item of items) {
       try {
-        const msg = await core<{
-          message_id: string
-          sender_account_id: string
-          sender_username: string
-          text: string | null
-          created_at: number
-          prekey_ski: string
-        }>('open_peer', { identity: id, item, prekeys: relay.account.prekeys, now: now() })
+        if ((await core<string>('cms_kind', { envelope: item.envelope })) === 'kek') {
+          // Group text under a sender chain (§32.1.5). Held texts are acked:
+          // this device keeps them until the key arrives.
+          if (await receiveGroupText(relay, item)) {
+            acks.push(await rejectedId(item.envelope) as string)
+            changed = true
+            continue
+          }
+          throw new Error('group text for a group this device left')
+        }
+        const msg = await core<Opened>('open_peer', { identity: id, item, prekeys: relay.account.prekeys, now: now() })
         // One-time prekey consumed: delete the private half (§13.2).
         relay.account.prekeys = relay.account.prekeys.filter((p) => p.ski !== msg.prekey_ski)
         const contact = upsertContact(relay, msg.sender_account_id, item.sender_root_spki, item.sender_username)
         await ingestProfile(relay, contact, item.sender_profile)
+        if (msg.content_type === CT_GROUP_STATE || msg.content_type === CT_SENDER_KEY) {
+          if (msg.content_type === CT_GROUP_STATE) await receiveGroupState(relay, msg)
+          else await receiveSenderKey(msg)
+          acks.push(msg.message_id)
+          changed = true
+          continue
+        }
         const conv = conversationFor(relay.id, contact.accountId)
         if (!conv.messages.some((m) => m.id === msg.message_id)) {
-          conv.messages.push({ id: msg.message_id, from: 'them', text: msg.text ?? '', at: msg.created_at, state: 'received' })
+          conv.messages.push({
+            id: msg.message_id,
+            from: 'them',
+            // Unknown content types are shown as such, never guessed at (§30.3).
+            text: msg.content_type === 1 ? (msg.text ?? '') : 'This letter uses a feature this version of Stillpost doesn’t support yet.',
+            at: msg.created_at,
+            state: 'received',
+            detail: msg.content_type === 1 ? undefined : 'unsupported',
+          })
           conv.messages.sort((a, b) => a.at - b.at)
           conv.updatedAt = Math.max(conv.updatedAt, msg.created_at)
           if (app.selectedConversation !== conv.id || document.hidden) conv.unread++
