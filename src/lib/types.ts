@@ -93,6 +93,9 @@ export interface Message {
   at: number
   state: MessageState
   detail?: string
+  /** Outbox (§15): automatic retries for transient failures. */
+  attempts?: number
+  nextTry?: number
 }
 
 export interface Conversation {

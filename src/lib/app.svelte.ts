@@ -19,6 +19,9 @@ export const app = $state({
   selectedRelay: null as string | null,
   selectedConversation: null as string | null,
   loadError: null as string | null,
+  /** Live delivery state per relay id. */
+  streams: {} as Record<string, 'live' | 'connecting' | 'offline'>,
+  online: typeof navigator === 'undefined' ? true : navigator.onLine,
 })
 
 const persist = () => saveVault(app.vault)
@@ -97,6 +100,7 @@ export async function trustRelay(r: { url: string; info: RelayInfo; host: string
 }
 
 export async function removeRelay(id: string) {
+  disconnectStream(id)
   app.vault.relays = app.vault.relays.filter((r) => r.id !== id)
   for (const [cid, c] of Object.entries(app.vault.conversations)) if (c.relayId === id) delete app.vault.conversations[cid]
   if (app.selectedRelay === id) app.selectedRelay = app.vault.relays[0]?.id ?? null
@@ -489,10 +493,10 @@ async function deliver(relay: Relay, contact: Contact, m: Message) {
     if (failed.length === res.results.length) throw new RelayError(failed[0].status_name, `The relay refused the letter (${failed[0].status_name}).`)
     m.id = firstId
     m.state = 'sent'
+    m.detail = undefined
+    m.nextTry = undefined
   } catch (e) {
-    const status = e instanceof RelayError ? e.status : 'ERROR'
-    m.state = status === 'PREKEYS_EXHAUSTED' ? 'waiting' : 'failed'
-    m.detail = e instanceof Error ? e.message : String(e)
+    scheduleRetry(m, e)
   }
   await persist()
 }
@@ -761,10 +765,10 @@ export async function sendGroup(convId: string, text: string, existing?: Message
     if (ok === 0) throw new RelayError('FAILED', 'No member’s relay accepted the letter.')
     m.id = sealed.envelopes[0].message_id
     m.state = 'sent'
+    m.nextTry = undefined
     m.detail = missed.length ? `Not delivered to ${missed.join(', ')}.` : undefined
   } catch (e) {
-    m.state = 'failed'
-    m.detail = e instanceof Error ? e.message : String(e)
+    scheduleRetry(m, e)
   }
   await persist()
 }
@@ -931,14 +935,31 @@ const syncing = new Set<string>()
 
 function startSync() {
   if (syncTimer) return
+  // Letters left mid-send when the page closed go back to the outbox.
+  for (const c of Object.values(app.vault.conversations))
+    for (const m of c.messages) if (m.from === 'me' && m.state === 'sending') (m.state = 'waiting'), (m.nextTry = now())
   const tick = () => {
-    for (const r of app.vault.relays) if (r.account) void syncRelay(r)
+    for (const r of app.vault.relays) {
+      if (!r.account) continue
+      connectStream(r)
+      // With a live stream, polling is only a slow safety net.
+      const stale = now() - (r.lastSync ?? 0) >= (app.streams[r.id] === 'live' ? 60 : SYNC_INTERVAL_MS / 1000)
+      if (stale) void syncRelay(r)
+    }
+    void flushOutbox()
   }
+  addEventListener('online', () => {
+    app.online = true
+    backoff.clear()
+    tick()
+    void flushOutbox(true)
+  })
+  addEventListener('offline', () => (app.online = false))
   tick()
   syncTimer = setInterval(tick, SYNC_INTERVAL_MS)
 }
 
-interface FetchItem {
+export interface FetchItem {
   envelope: string
   sender_username: string
   sender_root_spki: string
@@ -947,77 +968,231 @@ interface FetchItem {
   sender_profile: string | null
 }
 
+/** Serialises all receive work per relay: pushes and polls never process
+ * the same envelope concurrently (one-time prekeys are consumed once). */
+const lanes = new Map<string, Promise<unknown>>()
+function inLane<T>(relayId: string, job: () => Promise<T>): Promise<T> {
+  const prev = lanes.get(relayId) ?? Promise.resolve()
+  const next = prev.then(job, job)
+  lanes.set(relayId, next.catch(() => {}))
+  return next
+}
+
+/** Verifies, stores, then acknowledges a batch of queued envelopes. */
+async function handleItems(relay: Relay, id: Identity, items: FetchItem[]) {
+  if (!relay.account || items.length === 0) return
+  const acks: string[] = []
+  for (const item of items) {
+    try {
+      const kind = await core<string>('envelope_class', { envelope: item.envelope })
+      if (kind === 'call_signal') {
+        await receiveCallSignal(relay, item)
+        acks.push((await rejectedId(item.envelope)) as string)
+        continue
+      }
+      if ((await core<string>('cms_kind', { envelope: item.envelope })) === 'kek') {
+        // Group text under a sender chain (§32.1.5). Held texts are acked:
+        // this device keeps them until the key arrives.
+        if (await receiveGroupText(relay, item)) {
+          acks.push((await rejectedId(item.envelope)) as string)
+          continue
+        }
+        throw new Error('group text for a group this device left')
+      }
+      const msg = await core<Opened>('open_peer', { identity: id, item, prekeys: relay.account.prekeys, now: now() })
+      // One-time prekey consumed: delete the private half (§13.2).
+      relay.account.prekeys = relay.account.prekeys.filter((p) => p.ski !== msg.prekey_ski)
+      const contact = upsertContact(relay, msg.sender_account_id, item.sender_root_spki, item.sender_username)
+      await ingestProfile(relay, contact, item.sender_profile)
+      if (msg.content_type === CT_GROUP_STATE || msg.content_type === CT_SENDER_KEY) {
+        if (msg.content_type === CT_GROUP_STATE) await receiveGroupState(relay, msg)
+        else await receiveSenderKey(msg)
+        acks.push(msg.message_id)
+        continue
+      }
+      const conv = conversationFor(relay.id, contact.accountId)
+      if (!conv.messages.some((m) => m.id === msg.message_id)) {
+        conv.messages.push(await incomingMessage(relay, msg))
+        conv.messages.sort((a, b) => a.at - b.at)
+        conv.updatedAt = Math.max(conv.updatedAt, msg.created_at)
+        if (app.selectedConversation !== conv.id || document.hidden) conv.unread++
+      }
+      acks.push(msg.message_id)
+    } catch {
+      // Failed verification: discard and count. The relay holds nothing
+      // we can trust, and retaining it would only replay the failure.
+      relay.rejected++
+      try {
+        const parsed = await rejectedId(item.envelope)
+        if (parsed) acks.push(parsed)
+      } catch {
+        /* unparseable: it will expire on the relay */
+      }
+    }
+  }
+  // Persist before acknowledging: the relay deletes on ack (§15.4).
+  await persist()
+  if (acks.length) await control(id, relay.info, relay.url, Op.ack, { message_ids: acks.filter(Boolean) })
+}
+
+/** Call signalling (§16); implemented in calls.svelte.ts. */
+let callHandler: ((relay: Relay, item: FetchItem) => Promise<void>) | null = null
+export function onCallSignal(h: (relay: Relay, item: FetchItem) => Promise<void>) {
+  callHandler = h
+}
+async function receiveCallSignal(relay: Relay, item: FetchItem) {
+  if (!callHandler) throw new Error('calls unavailable')
+  await callHandler(relay, item)
+}
+
+/** Builds the stored message for a received 1:1 letter (§12, §14). */
+async function incomingMessage(_relay: Relay, msg: Opened): Promise<Message> {
+  if (msg.content_type === 1) return { id: msg.message_id, from: 'them', text: msg.text ?? '', at: msg.created_at, state: 'received' }
+  // Unknown content types are shown as such, never guessed at (§30.3).
+  return {
+    id: msg.message_id,
+    from: 'them',
+    text: 'This letter uses a feature this version of Stillpost doesn’t support yet.',
+    at: msg.created_at,
+    state: 'received',
+    detail: 'unsupported',
+  }
+}
+
 export async function syncRelay(relay: Relay) {
   if (!relay.account || syncing.has(relay.id)) return
   syncing.add(relay.id)
   try {
-    const id = await identity()
-    const { items } = await control<{ items: FetchItem[] }>(id, relay.info, relay.url, Op.fetch, { max: 50 })
-    const acks: string[] = []
-    let changed = false
-    for (const item of items) {
-      try {
-        if ((await core<string>('cms_kind', { envelope: item.envelope })) === 'kek') {
-          // Group text under a sender chain (§32.1.5). Held texts are acked:
-          // this device keeps them until the key arrives.
-          if (await receiveGroupText(relay, item)) {
-            acks.push(await rejectedId(item.envelope) as string)
-            changed = true
-            continue
-          }
-          throw new Error('group text for a group this device left')
-        }
-        const msg = await core<Opened>('open_peer', { identity: id, item, prekeys: relay.account.prekeys, now: now() })
-        // One-time prekey consumed: delete the private half (§13.2).
-        relay.account.prekeys = relay.account.prekeys.filter((p) => p.ski !== msg.prekey_ski)
-        const contact = upsertContact(relay, msg.sender_account_id, item.sender_root_spki, item.sender_username)
-        await ingestProfile(relay, contact, item.sender_profile)
-        if (msg.content_type === CT_GROUP_STATE || msg.content_type === CT_SENDER_KEY) {
-          if (msg.content_type === CT_GROUP_STATE) await receiveGroupState(relay, msg)
-          else await receiveSenderKey(msg)
-          acks.push(msg.message_id)
-          changed = true
-          continue
-        }
-        const conv = conversationFor(relay.id, contact.accountId)
-        if (!conv.messages.some((m) => m.id === msg.message_id)) {
-          conv.messages.push({
-            id: msg.message_id,
-            from: 'them',
-            // Unknown content types are shown as such, never guessed at (§30.3).
-            text: msg.content_type === 1 ? (msg.text ?? '') : 'This letter uses a feature this version of Stillpost doesn’t support yet.',
-            at: msg.created_at,
-            state: 'received',
-            detail: msg.content_type === 1 ? undefined : 'unsupported',
-          })
-          conv.messages.sort((a, b) => a.at - b.at)
-          conv.updatedAt = Math.max(conv.updatedAt, msg.created_at)
-          if (app.selectedConversation !== conv.id || document.hidden) conv.unread++
-        }
-        acks.push(msg.message_id)
-      } catch {
-        // Failed verification: discard and count. The relay holds nothing
-        // we can trust, and retaining it would only replay the failure.
-        relay.rejected++
-        try {
-          const parsed = await rejectedId(item.envelope)
-          if (parsed) acks.push(parsed)
-        } catch {
-          /* unparseable: it will expire on the relay */
-        }
-      }
-      changed = true
-    }
-    // Persist before acknowledging: the relay deletes on ack (§15.4).
-    if (changed) await persist()
-    if (acks.length) await control(id, relay.info, relay.url, Op.ack, { message_ids: acks })
-    await replenish(relay, id)
+    await inLane(relay.id, async () => {
+      const id = await identity()
+      const { items } = await control<{ items: FetchItem[] }>(id, relay.info, relay.url, Op.fetch, { max: 50 })
+      await handleItems(relay, id, items)
+      await replenish(relay, id)
+    })
     relay.lastSync = now()
     relay.syncError = undefined
   } catch (e) {
     relay.syncError = e instanceof Error ? e.message : String(e)
   } finally {
     syncing.delete(relay.id)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Live delivery (§15.6): one WebSocket per relay; every frame an envelope.
+// ---------------------------------------------------------------------------
+
+interface Live {
+  ws: WebSocket
+  requestId: string
+  closedByUs?: boolean
+}
+const live = new Map<string, Live>()
+const backoff = new Map<string, number>()
+
+function connectStream(relay: Relay) {
+  if (!relay.account || live.has(relay.id) || !app.online) return
+  const url = relay.url.replace(/^http/, 'ws') + '/v1/stream'
+  let ws: WebSocket
+  try {
+    ws = new WebSocket(url)
+  } catch {
+    return
+  }
+  ws.binaryType = 'arraybuffer'
+  const l: Live = { ws, requestId: '' }
+  live.set(relay.id, l)
+  app.streams[relay.id] = 'connecting'
+  ws.onopen = async () => {
+    try {
+      const id = await identity()
+      const req = await core<{ blob: string; request_id: string }>('control_request', { identity: id, relay: relay.info, op: Op.subscribe, body: {}, now: now() })
+      l.requestId = req.request_id
+      ws.send(fromHex(req.blob))
+    } catch {
+      ws.close()
+    }
+  }
+  ws.onmessage = (ev) =>
+    void inLane(relay.id, async () => {
+      const id = await identity()
+      const out = await core<{ status: number; status_name: string; body: { items: FetchItem[] } }>('control_response', {
+        identity: id,
+        relay: relay.info,
+        op: Op.subscribe,
+        request_id: l.requestId,
+        blob: toHex(ev.data as ArrayBuffer),
+      })
+      if (out.status !== 0) {
+        ws.close()
+        return
+      }
+      app.streams[relay.id] = 'live'
+      backoff.delete(relay.id)
+      relay.syncError = undefined
+      relay.lastSync = now()
+      await handleItems(relay, id, out.body.items)
+      void replenish(relay, id)
+    }).catch(() => ws.close())
+  ws.onclose = () => {
+    if (live.get(relay.id) === l) live.delete(relay.id)
+    app.streams[relay.id] = 'offline'
+    if (l.closedByUs) return
+    // Reconnect with capped, jittered backoff.
+    const wait = Math.min((backoff.get(relay.id) ?? 500) * 2, 30_000)
+    backoff.set(relay.id, wait)
+    setTimeout(() => {
+      const r = relayById(relay.id)
+      if (r) connectStream(r)
+    }, wait * (0.75 + Math.random() * 0.5))
+  }
+}
+
+function disconnectStream(relayId: string) {
+  const l = live.get(relayId)
+  if (!l) return
+  l.closedByUs = true
+  l.ws.close()
+  live.delete(relayId)
+}
+
+// ---------------------------------------------------------------------------
+// Outbox (§15): transient failures retry by themselves until expiry.
+// ---------------------------------------------------------------------------
+
+const TRANSIENT = new Set(['PREKEYS_EXHAUSTED', 'QUEUE_FULL', 'UNREACHABLE', 'TRANSPORT', 'RATE_LIMITED', 'INTERNAL_ERROR', 'ERROR', 'FAILED'])
+const RETRY_STEPS = [5, 15, 60, 300, 900, 3600]
+
+/** Marks a failed attempt: transient ones are rescheduled, others fail. */
+function scheduleRetry(m: Message, e: unknown) {
+  const status = e instanceof RelayError ? e.status : 'ERROR'
+  m.detail = e instanceof Error ? e.message : String(e)
+  m.attempts = (m.attempts ?? 0) + 1
+  if (TRANSIENT.has(status) && now() - m.at < MESSAGE_TTL) {
+    m.state = 'waiting'
+    m.nextTry = now() + RETRY_STEPS[Math.min(m.attempts - 1, RETRY_STEPS.length - 1)]
+  } else {
+    m.state = 'failed'
+    m.nextTry = undefined
+    if (TRANSIENT.has(status)) m.detail = 'Gave up after seven days without delivery.'
+  }
+}
+
+let flushing = false
+async function flushOutbox(force = false) {
+  if (flushing || !app.online) return
+  flushing = true
+  try {
+    for (const conv of Object.values(app.vault.conversations)) {
+      for (const m of conv.messages) {
+        if (m.from !== 'me' || m.state !== 'waiting') continue
+        if (!force && (m.nextTry ?? 0) > now()) continue
+        if (conv.groupId) await retryGroup(conv.id, m.id)
+        else await retry(conv.id, m.id)
+      }
+    }
+  } finally {
+    flushing = false
   }
 }
 
@@ -1041,6 +1216,7 @@ async function replenish(relay: Relay, id: Identity) {
 export async function eraseEverything() {
   if (syncTimer) clearInterval(syncTimer)
   syncTimer = null
+  for (const id of [...live.keys()]) disconnectStream(id)
   await eraseVault()
   location.reload()
 }

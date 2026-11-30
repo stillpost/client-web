@@ -46,6 +46,7 @@ const messages: Record<string, string> = {
   PREKEYS_EXHAUSTED: 'The recipient has no fresh keys right now. The letter will go once they come back online.',
   PASSKEY_INVALID: 'The passkey check failed. Try again.',
   USERNAME_UNAVAILABLE: 'Someone on this relay already has that handle. Pick another.',
+  QUEUE_FULL: 'The recipient’s mailbox on this relay is full. The letter will go once they collect their mail.',
   PROFILE_REJECTED: 'The relay refused this profile.',
   RATE_LIMITED: 'The relay is asking you to slow down. Try again in a minute.',
   DEVICE_REVOKED: 'This device has been revoked for this account.',

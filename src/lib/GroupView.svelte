@@ -135,11 +135,13 @@
                   <span class="tabular">{formatTime(m.at)}</span>
                   {#if m.from === 'me' && m.state === 'sending'}<span>Sending…</span>{/if}
                   {#if m.from === 'me' && m.state === 'failed'}<span class="problem">Not sent</span>{/if}
+                  {#if m.from === 'me' && m.state === 'waiting'}<span class="queued">Queued</span>{/if}
                 </div>
                 {#if m.detail && m.from === 'me'}
                   <div class="detail">
                     {m.detail}
-                    {#if m.state === 'failed'}<button class="linkish" onclick={() => retryGroup(conv.id, m.id)}>Try again</button>{/if}
+                    {#if m.state === 'waiting'}Stillpost will keep trying.{/if}
+                    {#if m.state === 'failed' || m.state === 'waiting'}<button class="linkish" onclick={() => retryGroup(conv.id, m.id)}>{m.state === 'waiting' ? 'Try now' : 'Try again'}</button>{/if}
                   </div>
                 {/if}
               </li>
@@ -393,6 +395,9 @@
   }
   .problem {
     color: var(--wax);
+    font-weight: 600;
+  }
+  .queued {
     font-weight: 600;
   }
   .detail {

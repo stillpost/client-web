@@ -84,7 +84,7 @@
   const stateLabel: Record<string, string> = {
     sending: 'Sending…',
     sent: 'Delivered to relay',
-    waiting: 'Not sent',
+    waiting: 'Queued',
     failed: 'Not sent',
   }
 </script>
@@ -139,10 +139,15 @@
             <div class="meta">
               <span class="tabular">{formatTime(m.at)}</span>
               {#if m.from === 'me' && m.state !== 'sent'}
-                <span class:problem={m.state === 'failed' || m.state === 'waiting'}>{stateLabel[m.state]}</span>
+                <span class:problem={m.state === 'failed'} class:queued={m.state === 'waiting'}>{stateLabel[m.state]}</span>
               {/if}
             </div>
-            {#if m.detail && (m.state === 'failed' || m.state === 'waiting')}
+            {#if m.state === 'waiting'}
+              <div class="detail">
+                {m.detail ? `${m.detail} ` : ''}Stillpost will keep trying{m.nextTry ? `, next ${formatTime(m.nextTry)}` : ''}.
+                <button class="linkish" onclick={() => retry(conv.id, m.id)}>Try now</button>
+              </div>
+            {:else if m.detail && m.state === 'failed'}
               <div class="detail">
                 {m.detail}
                 <button class="linkish" onclick={() => retry(conv.id, m.id)}>Try again</button>
@@ -506,6 +511,9 @@
   }
   .problem {
     color: var(--wax);
+    font-weight: 600;
+  }
+  .queued {
     font-weight: 600;
   }
   .detail {
