@@ -24,17 +24,25 @@ export const Op = {
   authAssert: 8,
   profilePublish: 9,
   profileAvatar: 10,
+  subscribe: 11,
 } as const
+
+const HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'))
+const UNHEX = new Uint8Array(128)
+for (let i = 0; i < 16; i++) {
+  UNHEX['0123456789abcdef'.charCodeAt(i)] = i
+  UNHEX['0123456789ABCDEF'.charCodeAt(i)] = i
+}
 
 export function toHex(b: ArrayBuffer | Uint8Array): string {
   const u = b instanceof Uint8Array ? b : new Uint8Array(b)
-  let s = ''
-  for (const x of u) s += x.toString(16).padStart(2, '0')
-  return s
+  const parts = new Array<string>(u.length)
+  for (let i = 0; i < u.length; i++) parts[i] = HEX[u[i]]
+  return parts.join('')
 }
 
 export function fromHex(h: string): Uint8Array<ArrayBuffer> {
-  const out = new Uint8Array(h.length / 2)
-  for (let i = 0; i < out.length; i++) out[i] = parseInt(h.slice(i * 2, i * 2 + 2), 16)
+  const out = new Uint8Array(h.length >> 1)
+  for (let i = 0, j = 0; i < out.length; i++, j += 2) out[i] = (UNHEX[h.charCodeAt(j)] << 4) | UNHEX[h.charCodeAt(j + 1)]
   return out
 }
