@@ -8,6 +8,7 @@
   import ConversationView from './ConversationView.svelte'
   import GroupView from './GroupView.svelte'
   import GroupMark from './GroupMark.svelte'
+  import CallScreen from './CallScreen.svelte'
   import { formatWhen } from './time'
 
   let addDialog = $state<HTMLDialogElement>()
@@ -249,6 +250,8 @@
     {/if}
   </section>
 </div>
+
+<CallScreen />
 
 <dialog bind:this={addDialog} onclose={() => (setupResume = null)}>
   <div class="dialog-body">
