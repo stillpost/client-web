@@ -9,6 +9,7 @@
   import GroupView from './GroupView.svelte'
   import GroupMark from './GroupMark.svelte'
   import CallScreen from './CallScreen.svelte'
+  import { plainPreview } from './markdown'
   import { formatWhen } from './time'
 
   let addDialog = $state<HTMLDialogElement>()
@@ -123,7 +124,7 @@
     if (last.attachment) {
       const a = last.attachment
       const label = a.kind === 'image' ? 'Photo' : a.kind === 'video' ? 'Video' : a.kind === 'voice' ? 'Voice note' : a.kind === 'audio' ? 'Audio' : (a.manifest.name ?? 'File')
-      const body = last.text ? `${label} · ${last.text}` : label
+      const body = last.text ? `${label} · ${plainPreview(last.text)}` : label
       if (c.groupId && last.from === 'them') {
         const g = app.vault.groups[c.groupId]
         return `${memberName(g?.state.members.find((m) => m.account_id === last.sender), last.sender)}: ${body}`
@@ -132,9 +133,9 @@
     }
     if (c.groupId && last.from === 'them') {
       const g = app.vault.groups[c.groupId]
-      return `${memberName(g?.state.members.find((m) => m.account_id === last.sender), last.sender)}: ${last.text}`
+      return `${memberName(g?.state.members.find((m) => m.account_id === last.sender), last.sender)}: ${plainPreview(last.text)}`
     }
-    return (last.from === 'me' ? 'You: ' : '') + last.text
+    return (last.from === 'me' ? 'You: ' : '') + plainPreview(last.text)
   }
 </script>
 
