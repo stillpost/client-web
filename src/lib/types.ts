@@ -86,7 +86,9 @@ export type MessageState = 'sending' | 'sent' | 'waiting' | 'failed' | 'received
 
 export interface Message {
   id: string // message id (hex); local id for unsent
-  from: 'me' | 'them'
+  from: 'me' | 'them' | 'event'
+  /** Group messages: sending account (hex). */
+  sender?: string
   text: string
   at: number
   state: MessageState
@@ -94,12 +96,82 @@ export interface Message {
 }
 
 export interface Conversation {
-  id: string // relay id + ':' + contact account id
+  id: string // relay id + ':' + contact account id, or 'group:' + group id
   relayId: string
-  contactId: string
+  contactId: string // '' for groups
+  groupId?: string
   messages: Message[]
   unread: number
   updatedAt: number
+}
+
+// ---------------------------------------------------------------------------
+// Groups (extension 1, specification §32.1)
+// ---------------------------------------------------------------------------
+
+export interface GroupMember {
+  account_id: string
+  server_id: string // relay the member is addressed on
+  host: string
+  username: string
+  role: 0 | 1 // 1 = admin
+}
+
+export interface GroupState {
+  group_id: string
+  epoch: number
+  prev_hash: string | null
+  name: string
+  members: GroupMember[]
+  created_at: number
+}
+
+/** This device's sending chain. Key material stays inside the vault. */
+export interface SendingChain {
+  group_id: string
+  epoch: number
+  chain_id: string
+  chain_key: string
+  iteration: number
+  createdAt: number
+}
+
+/** A member device's chain, bound to that device (§32.1.4). */
+export interface ReceivingChain {
+  group_id: string
+  epoch: number
+  chain_id: string
+  chain_key: string
+  iteration: number
+  owner_account: string
+  owner_device: string
+  skipped: { i: number; key: string }[]
+  receivedAt?: number
+}
+
+export interface Group {
+  id: string
+  relayId: string // where the conversation is shown
+  state: GroupState
+  payload: string // current state, deterministic CBOR (hex)
+  hash: string
+  parentPayload?: string // predecessor, for fork resolution
+  addedBy?: string
+  myChain?: SendingChain
+  /** Set when a member was removed: rotate before the next text. */
+  needsRotation?: boolean
+  chains: Record<string, ReceivingChain>
+  /** Last known device IDs per member account, from lookups. */
+  devices: Record<string, string[]>
+  removed?: boolean
+}
+
+/** A group text held until its sender key arrives (§32.1.5). */
+export interface HeldText {
+  chainId: string
+  relayId: string
+  item: any
+  heldAt: number
 }
 
 export interface Vault {
@@ -108,6 +180,10 @@ export interface Vault {
   relays: Relay[]
   contacts: Record<string, Contact>
   conversations: Record<string, Conversation>
+  groups: Record<string, Group>
+  /** Sender keys for groups not yet joined (state may arrive second). */
+  orphanChains: ReceivingChain[]
+  heldTexts: HeldText[]
 }
 
-export const emptyVault = (): Vault => ({ version: 1, relays: [], contacts: {}, conversations: {} })
+export const emptyVault = (): Vault => ({ version: 1, relays: [], contacts: {}, conversations: {}, groups: {}, orphanChains: [], heldTexts: [] })
