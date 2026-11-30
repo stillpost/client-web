@@ -1,13 +1,34 @@
 /* tslint:disable */
 /* eslint-disable */
 
+/**
+ * Streaming SHA-384 over a whole file (§14.4 digest).
+ */
+export class FileHasher {
+    free(): void;
+    [Symbol.dispose](): void;
+    finish(): string;
+    constructor();
+    update(data: Uint8Array | number[]): void;
+}
+
 export function call(method: string, args_json: string): string;
+
+/**
+ * Bulk-data entry point (attachments); see `client::call_bin`.
+ */
+export function call_bin(method: string, args_json: string, data: Uint8Array | number[]): Uint8Array;
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly __wbg_filehasher_free: (a: number, b: number) => void;
     readonly call: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly call_bin: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
+    readonly filehasher_finish: (a: number) => [number, number];
+    readonly filehasher_new: () => number;
+    readonly filehasher_update: (a: number, b: number, c: number) => void;
     readonly __wbindgen_exn_store: (a: number) => void;
     readonly __externref_table_alloc: () => number;
     readonly __wbindgen_externrefs: WebAssembly.Table;

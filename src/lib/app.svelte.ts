@@ -3,9 +3,10 @@
 import { core, fromHex, now, Op, toHex } from './core'
 import { createPasskey } from './passkey'
 import { control, fetchDescriptor, normalizeUrl, RelayError } from './relay'
-import type { AvatarRef, Contact, Conversation, Group, GroupMember, GroupState, Identity, Message, Prekey, ProfileView, ReceivingChain, Relay, RelayInfo, SendingChain, Vault } from './types'
+import type { AttachmentRef, AvatarRef, Contact, Conversation, Group, GroupMember, GroupState, Identity, Message, Prekey, ProfileView, ReceivingChain, Relay, RelayInfo, SendingChain, Vault } from './types'
 import { emptyVault } from './types'
-import { eraseVault, loadVault, saveVault } from './vault'
+import { deleteFile, eraseVault, getFile, loadVault, saveVault } from './vault'
+import * as att from './attachments'
 
 const PREKEY_TARGET = 100 // §13.1 target pool
 const PREKEY_LOW_WATER = 20
@@ -475,12 +476,24 @@ async function deliver(relay: Relay, contact: Contact, m: Message) {
     void ingestProfile(relay, contact, b.profile)
     const ready = b.devices.filter((d) => d.prekey_spki)
     if (ready.length === 0) throw new RelayError('PREKEYS_EXHAUSTED', 'The recipient has no fresh keys right now. Nothing was sent; try again after they come online.')
+    if (m.attachment) await uploadFor(id, relay, m.attachment)
     const envelopes: string[] = []
     let firstId = ''
     for (const d of ready) {
-      const sealed = await core<{ envelope: string; message_id: string }>('seal_text', {
+      const to = { account_id: b.account_id, device_id: d.device_id, prekey_spki: d.prekey_spki, server_id: relay.id }
+      const sealed = m.attachment
+        ? await core<{ envelope: string; message_id: string }>('seal_attachment', {
+            identity: id,
+            to,
+            manifest: m.attachment.manifest,
+            locations: m.attachment.locations.filter((l) => l.server_id === relay.id),
+            caption: m.text,
+            now: now(),
+            ttl: MESSAGE_TTL,
+          })
+        : await core<{ envelope: string; message_id: string }>('seal_text', {
         identity: id,
-        to: { account_id: b.account_id, device_id: d.device_id, prekey_spki: d.prekey_spki, server_id: relay.id },
+        to,
         text: m.text,
         now: now(),
         ttl: MESSAGE_TTL,
@@ -495,6 +508,7 @@ async function deliver(relay: Relay, contact: Contact, m: Message) {
     m.state = 'sent'
     m.detail = undefined
     m.nextTry = undefined
+    if (m.attachment) m.attachment.status = 'sent'
   } catch (e) {
     scheduleRetry(m, e)
   }
@@ -711,7 +725,7 @@ export async function sendGroup(convId: string, text: string, existing?: Message
   const g = conv?.groupId ? app.vault.groups[conv.groupId] : undefined
   if (!conv || !g || g.removed) return
   const body = text.trim()
-  if (!body) return
+  if (!body && !existing?.attachment) return
   let m = existing
   if (!m) {
     conv.messages.push({ id: `local-${crypto.randomUUID()}`, from: 'me', sender: myAccount(), text: body, at: now(), state: 'sending' })
@@ -744,10 +758,13 @@ export async function sendGroup(convId: string, text: string, existing?: Message
     }
     const recipients = [...byRelay.values()].flat()
     if (recipients.length === 0) throw new RelayError('UNREACHABLE', missed.length ? `Nobody here is reachable: ${missed.join(', ')}.` : 'There is nobody else in this group.')
+    if (m.attachment) for (const rid of byRelay.keys()) await uploadFor(id, relayById(rid)!, m.attachment)
     const sealed = await core<{ envelopes: { envelope: string; message_id: string; server_id: string }[]; chain: SendingChain }>('seal_group', {
       identity: id,
       chain: g.myChain,
-      text: body,
+      text: m.text,
+      manifest: m.attachment?.manifest ?? null,
+      locations: m.attachment?.locations.filter((l) => byRelay.has(l.server_id)) ?? [],
       recipients,
       now: now(),
       ttl: MESSAGE_TTL,
@@ -766,6 +783,7 @@ export async function sendGroup(convId: string, text: string, existing?: Message
     m.id = sealed.envelopes[0].message_id
     m.state = 'sent'
     m.nextTry = undefined
+    if (m.attachment) m.attachment.status = 'sent'
     m.detail = missed.length ? `Not delivered to ${missed.join(', ')}.` : undefined
   } catch (e) {
     scheduleRetry(m, e)
@@ -791,6 +809,7 @@ interface Opened {
   content_type: number
   text: string | null
   body: string | null
+  attachment: Record<string, any> | null
   created_at: number
   prekey_ski: string
 }
@@ -876,7 +895,7 @@ async function receiveGroupText(relay: Relay, item: FetchItem): Promise<boolean>
     return true
   }
   if (g.removed) return false
-  const out = await core<{ message_id: string; sender_account_id: string; text: string | null; created_at: number; chain: ReceivingChain }>('open_group', {
+  const out = await core<{ message_id: string; sender_account_id: string; text: string | null; attachment: Record<string, any> | null; created_at: number; chain: ReceivingChain }>('open_group', {
     identity: await identity(),
     item,
     chains: Object.values(g.chains),
@@ -892,7 +911,8 @@ async function receiveGroupText(relay: Relay, item: FetchItem): Promise<boolean>
   }
   const conv = app.vault.conversations[groupConvId(g.id)]
   if (conv && !conv.messages.some((m) => m.id === out.message_id)) {
-    conv.messages.push({ id: out.message_id, from: 'them', sender: out.sender_account_id, text: out.text ?? '', at: out.created_at, state: 'received' })
+    conv.messages.push({ id: out.message_id, from: 'them', sender: out.sender_account_id, text: out.text ?? '', at: out.created_at, state: 'received', attachment: remoteAttachment(out.attachment) })
+    autoFetch(conv.id, out.message_id)
     conv.messages.sort((a, b) => a.at - b.at)
     conv.updatedAt = Math.max(conv.updatedAt, out.created_at)
     if (app.selectedConversation !== conv.id || document.hidden) conv.unread++
@@ -924,6 +944,110 @@ async function retryHeld() {
   } finally {
     retrying = false
   }
+}
+
+// ---------------------------------------------------------------------------
+// Attachments (§14)
+// ---------------------------------------------------------------------------
+
+const AUTO_FETCH_MAX = 8 << 20
+const urls = new Map<string, string>()
+
+function remoteAttachment(a: Record<string, any> | null): AttachmentRef | undefined {
+  if (!a) return undefined
+  const { locations, ...manifest } = a
+  const kind = (['image', 'video', 'audio', 'voice', 'file'].includes(manifest.kind) ? manifest.kind : att.kindOf(manifest.media_type)) as AttachmentRef['kind']
+  return { manifest, locations, kind, status: 'remote' }
+}
+
+async function uploadFor(id: Identity, relay: Relay, a: AttachmentRef) {
+  if (a.uploaded?.[relay.id] === a.manifest.chunk_count) return
+  a.status = 'uploading'
+  try {
+    await att.upload(id, relay, a, (f) => (a.progress = f))
+  } catch (e) {
+    a.status = 'failed'
+    a.error = e instanceof Error ? e.message : String(e)
+    throw e
+  } finally {
+    await persist()
+  }
+}
+
+/** Queues a file as a letter: stored locally first, then uploaded. */
+export async function sendFile(convId: string, file: File | Blob, opts: { name?: string; caption?: string; voice?: boolean } = {}) {
+  const conv = app.vault.conversations[convId]
+  if (!conv) return
+  const name = opts.name ?? (file instanceof File ? file.name : 'file')
+  const type = file.type || 'application/octet-stream'
+  conv.messages.push({
+    id: `local-${crypto.randomUUID()}`,
+    from: 'me',
+    sender: myAccount(),
+    text: opts.caption?.trim() ?? '',
+    at: now(),
+    state: 'sending',
+    attachment: { manifest: { name, media_type: type, size: file.size }, locations: [], kind: att.kindOf(type, opts.voice), status: 'preparing', progress: 0 },
+  })
+  conv.updatedAt = now()
+  const m = conv.messages[conv.messages.length - 1]
+  try {
+    const p = await att.prepare(file, name, type, opts.voice, (f) => (m.attachment!.progress = f * 0.4))
+    m.attachment = { manifest: p.manifest, locations: [], kind: p.kind, status: 'uploading', progress: 0 }
+    urls.set(p.manifest.file_id, URL.createObjectURL(file))
+    await persist()
+  } catch (e) {
+    m.state = 'failed'
+    m.attachment!.status = 'failed'
+    m.detail = `Couldn't prepare this file: ${e instanceof Error ? e.message : String(e)}`
+    await persist()
+    return
+  }
+  if (conv.groupId) await sendGroup(convId, m.text, m)
+  else {
+    const relay = relayById(conv.relayId)
+    const contact = app.vault.contacts[conv.contactId]
+    if (relay && contact) await deliver(relay, contact, m)
+  }
+}
+
+/** Object URL for a stored, verified file, or undefined. */
+export async function attachmentUrl(a: AttachmentRef): Promise<string | undefined> {
+  const fid = a.manifest.file_id
+  if (!fid) return undefined
+  if (urls.has(fid)) return urls.get(fid)
+  if (a.status === 'remote' || a.status === 'downloading' || a.status === 'preparing') return undefined
+  const blob = await getFile(fid, a.manifest.chunk_count, a.manifest.media_type || 'application/octet-stream')
+  if (!blob) return undefined
+  const url = URL.createObjectURL(blob)
+  urls.set(fid, url)
+  return url
+}
+
+export async function fetchAttachment(convId: string, messageId: string) {
+  const m = app.vault.conversations[convId]?.messages.find((x) => x.id === messageId)
+  const a = m?.attachment
+  if (!a || a.status === 'downloading' || a.status === 'ready') return
+  a.status = 'downloading'
+  a.progress = 0
+  a.error = undefined
+  try {
+    const blob = await att.download(await identity(), app.vault.relays, a, (f) => (a.progress = f))
+    urls.set(a.manifest.file_id, URL.createObjectURL(blob))
+    a.status = 'ready'
+  } catch (e) {
+    if (e instanceof RelayError && e.status === 'INTEGRITY') await deleteFile(a.manifest.file_id)
+    a.status = 'failed'
+    a.error = e instanceof Error ? e.message : String(e)
+  }
+  await persist()
+}
+
+/** Small images and voice notes download on arrival; everything else on
+ * request (no surprise bandwidth or storage). */
+function autoFetch(convId: string, messageId: string) {
+  const a = app.vault.conversations[convId]?.messages.find((x) => x.id === messageId)?.attachment
+  if (a && (a.kind === 'image' || a.kind === 'voice') && a.manifest.size <= AUTO_FETCH_MAX) void fetchAttachment(convId, messageId)
 }
 
 // ---------------------------------------------------------------------------
@@ -1014,6 +1138,7 @@ async function handleItems(relay: Relay, id: Identity, items: FetchItem[]) {
       if (!conv.messages.some((m) => m.id === msg.message_id)) {
         conv.messages.push(await incomingMessage(relay, msg))
         conv.messages.sort((a, b) => a.at - b.at)
+        autoFetch(conv.id, msg.message_id)
         conv.updatedAt = Math.max(conv.updatedAt, msg.created_at)
         if (app.selectedConversation !== conv.id || document.hidden) conv.unread++
       }
@@ -1048,6 +1173,9 @@ async function receiveCallSignal(relay: Relay, item: FetchItem) {
 /** Builds the stored message for a received 1:1 letter (§12, §14). */
 async function incomingMessage(_relay: Relay, msg: Opened): Promise<Message> {
   if (msg.content_type === 1) return { id: msg.message_id, from: 'them', text: msg.text ?? '', at: msg.created_at, state: 'received' }
+  if (msg.content_type === 2 && msg.attachment) {
+    return { id: msg.message_id, from: 'them', text: msg.text ?? '', at: msg.created_at, state: 'received', attachment: remoteAttachment(msg.attachment) }
+  }
   // Unknown content types are shown as such, never guessed at (§30.3).
   return {
     id: msg.message_id,

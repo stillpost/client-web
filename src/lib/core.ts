@@ -1,6 +1,6 @@
 // Bridge to the Rust protocol core (WASM). Every cryptographic and wire
 // decision happens inside the core; this file only moves JSON across.
-import init, { call as rawCall } from '../wasm/stillpost_core.js'
+import init, { call as rawCall, call_bin as rawCallBin, FileHasher } from '../wasm/stillpost_core.js'
 
 let ready: Promise<unknown> | null = null
 
@@ -8,6 +8,28 @@ export async function core<T = any>(method: string, args: Record<string, unknown
   ready ??= init()
   await ready
   return JSON.parse(rawCall(method, JSON.stringify(args))) as T
+}
+
+/** Bulk-data call: JSON args plus bytes in, JSON plus bytes out. */
+export async function coreBin<T = any>(method: string, args: Record<string, unknown>, data: Uint8Array): Promise<{ json: T; bytes: Uint8Array<ArrayBuffer> }> {
+  ready ??= init()
+  await ready
+  const out = rawCallBin(method, JSON.stringify(args), data)
+  const n = new DataView(out.buffer, out.byteOffset, 4).getUint32(0)
+  const json = JSON.parse(new TextDecoder().decode(out.subarray(4, 4 + n))) as T
+  return { json, bytes: out.slice(4 + n) }
+}
+
+/** Streaming SHA-384 (hex) over a Blob, in 1 MiB slices. */
+export async function sha384Blob(b: Blob, onProgress?: (done: number) => void): Promise<string> {
+  ready ??= init()
+  await ready
+  const h = new FileHasher()
+  for (let off = 0; off < b.size; off += 1 << 20) {
+    h.update(new Uint8Array(await b.slice(off, off + (1 << 20)).arrayBuffer()))
+    onProgress?.(Math.min(off + (1 << 20), b.size))
+  }
+  return h.finish()
 }
 
 export const now = (): number => Math.floor(Date.now() / 1000)
@@ -25,6 +47,8 @@ export const Op = {
   profilePublish: 9,
   profileAvatar: 10,
   subscribe: 11,
+  transferPut: 12,
+  transferGet: 13,
 } as const
 
 const HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'))

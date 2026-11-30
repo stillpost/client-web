@@ -2,16 +2,17 @@
   import { tick } from 'svelte'
   import {
     app, relayById, markRead, profileOf, memberName, isAdmin, unreachable,
-    sendGroup, retryGroup, addToGroup, removeFromGroup, setAdmin, renameGroup, deleteGroupLocally,
+    sendGroup, retryGroup, addToGroup, removeFromGroup, setAdmin, renameGroup, deleteGroupLocally, sendFile,
   } from './app.svelte'
   import type { Conversation } from './types'
   import Avatar from './Avatar.svelte'
+  import Composer from './Composer.svelte'
+  import AttachmentView from './AttachmentView.svelte'
   import GroupMark from './GroupMark.svelte'
   import { dayLabel, formatTime } from './time'
 
   let { conv, onBack }: { conv: Conversation; onBack: () => void } = $props()
 
-  let draft = $state('')
   let scroller = $state<HTMLDivElement>()
   let membersDialog = $state<HTMLDialogElement>()
   let addAddress = $state('')
@@ -42,19 +43,8 @@
     tick().then(() => scroller?.scrollTo({ top: scroller.scrollHeight }))
   })
 
-  async function submit(e?: Event) {
-    e?.preventDefault()
-    const text = draft
-    if (!text.trim()) return
-    draft = ''
-    await sendGroup(conv.id, text)
-  }
-
-  function onKey(e: KeyboardEvent) {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-      e.preventDefault()
-      submit()
-    }
+  async function sendFiles(files: File[], caption: string) {
+    for (const [i, f] of files.entries()) await sendFile(conv.id, f, { caption: i === 0 ? caption : '' })
   }
 
   function openMembers() {
@@ -130,7 +120,8 @@
                     {#if !app.vault.contacts[m.sender ?? '']?.verifiedAt}<span class="unv" title="Not verified">not verified</span>{/if}
                   </span>
                 {/if}
-                <div class="bubble">{m.text}</div>
+                {#if m.attachment}<AttachmentView a={m.attachment} convId={conv.id} msgId={m.id} mine={m.from === 'me'} />{/if}
+                {#if m.text || !m.attachment}<div class="bubble">{m.text}</div>{/if}
                 <div class="meta">
                   <span class="tabular">{formatTime(m.at)}</span>
                   {#if m.from === 'me' && m.state === 'sending'}<span>Sending…</span>{/if}
@@ -154,11 +145,7 @@
     {#if group.removed}
       <p class="closed">You're no longer in this group.</p>
     {:else}
-      <form class="composer" onsubmit={submit}>
-        <label class="visually-hidden" for="gdraft">Letter to the group</label>
-        <textarea id="gdraft" name="draft" bind:value={draft} onkeydown={onKey} rows="1" placeholder="Write to {group.state.name}"></textarea>
-        <button class="btn" disabled={!draft.trim()}>Send</button>
-      </form>
+    <Composer placeholder={`Write to ${group.state.name}`} onText={(t) => sendGroup(conv.id, t)} onFiles={sendFiles} onVoice={(b) => sendFile(conv.id, b, { name: 'Voice note', voice: true })} />
     {/if}
   </div>
 
@@ -426,25 +413,6 @@
     border-top: 1px solid var(--rule);
     color: var(--graphite);
     text-align: center;
-  }
-  .composer {
-    display: flex;
-    align-items: flex-end;
-    gap: 0.6rem;
-    padding: 0.8rem 1.25rem 1rem;
-    border-top: 1px solid var(--rule);
-  }
-  textarea {
-    flex: 1;
-    resize: none;
-    field-sizing: content;
-    max-height: 10rem;
-    min-height: 2.5rem;
-    padding: 0.55rem 0.9rem;
-    border: 1px solid var(--rule-strong);
-    border-radius: 20px;
-    background: var(--fog);
-    line-height: 1.45;
   }
   .sheet {
     padding: clamp(1.25rem, 4vw, 2rem);

@@ -82,6 +82,19 @@ export interface Contact {
   profiles?: Record<string, ProfileView>
 }
 
+/** An attachment on a letter (§14). The manifest holds the file key, so
+ * it lives only inside the encrypted vault. */
+export interface AttachmentRef {
+  manifest: Record<string, any>
+  locations: { server_id: string; transfer_id: string }[]
+  kind: 'image' | 'video' | 'audio' | 'voice' | 'file'
+  status: 'preparing' | 'uploading' | 'sent' | 'remote' | 'downloading' | 'ready' | 'failed'
+  progress?: number
+  /** Chunks already uploaded, per relay id (resume). */
+  uploaded?: Record<string, number>
+  error?: string
+}
+
 export type MessageState = 'sending' | 'sent' | 'waiting' | 'failed' | 'received'
 
 export interface Message {
@@ -93,6 +106,7 @@ export interface Message {
   at: number
   state: MessageState
   detail?: string
+  attachment?: AttachmentRef
   /** Outbox (§15): automatic retries for transient failures. */
   attempts?: number
   nextTry?: number
