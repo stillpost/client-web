@@ -22,6 +22,8 @@ export const Op = {
   ack: 6,
   authChallenge: 7,
   authAssert: 8,
+  profilePublish: 9,
+  profileAvatar: 10,
 } as const
 
 export function toHex(b: ArrayBuffer | Uint8Array): string {

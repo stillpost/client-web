@@ -7,6 +7,8 @@ export class RelayError extends Error {
   constructor(
     public status: string,
     message: string,
+    /** Structured detail some statuses carry (PROFILE_REJECTED: reason, keys). */
+    public detail?: any,
   ) {
     super(message)
   }
@@ -44,6 +46,7 @@ const messages: Record<string, string> = {
   PREKEYS_EXHAUSTED: 'The recipient has no fresh keys right now. The letter will go once they come back online.',
   PASSKEY_INVALID: 'The passkey check failed. Try again.',
   USERNAME_UNAVAILABLE: 'Someone on this relay already has that handle. Pick another.',
+  PROFILE_REJECTED: 'The relay refused this profile.',
   RATE_LIMITED: 'The relay is asking you to slow down. Try again in a minute.',
   DEVICE_REVOKED: 'This device has been revoked for this account.',
 }
@@ -68,6 +71,6 @@ export async function control<T = any>(identity: Identity, relay: RelayInfo, bas
     request_id: req.request_id,
     blob: toHex(await res.arrayBuffer()),
   })
-  if (out.status !== 0) throw new RelayError(out.status_name, messages[out.status_name] ?? `The relay answered ${out.status_name}.`)
+  if (out.status !== 0) throw new RelayError(out.status_name, messages[out.status_name] ?? `The relay answered ${out.status_name}.`, out.body)
   return out.body
 }

@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { app, relayById, addressOf, contactName, startConversation, markRead, eraseEverything, removeRelay } from './app.svelte'
+  import { app, relayById, addressOf, contactName, profileOf, startConversation, markRead, eraseEverything, removeRelay } from './app.svelte'
   import Postmark from './Postmark.svelte'
+  import Avatar from './Avatar.svelte'
+  import ProfileEditor from './ProfileEditor.svelte'
   import Fingerprint from './Fingerprint.svelte'
   import RelaySetup from './RelaySetup.svelte'
   import ConversationView from './ConversationView.svelte'
@@ -8,6 +10,8 @@
 
   let addDialog = $state<HTMLDialogElement>()
   let relayDialog = $state<HTMLDialogElement>()
+  let profileDialog = $state<HTMLDialogElement>()
+  let profileKey = $state(0)
   let setupKey = $state(0)
   let setupResume = $state<string | null>(null)
   let to = $state('')
@@ -33,6 +37,12 @@
     setupResume = resume
     setupKey++
     addDialog?.showModal()
+  }
+
+  function editProfile() {
+    relayDialog?.close()
+    profileKey++
+    profileDialog?.showModal()
   }
 
   function pick(id: string) {
@@ -134,7 +144,7 @@
                     markRead(c.id)
                   }}
                 >
-                  <Postmark id={c.contactId} size={40} />
+                  <Avatar id={c.contactId} url={profileOf(contact, c.relayId)?.avatarUrl} size={40} />
                   <span class="conv-main">
                     <span class="conv-top">
                       <span class="name">{contact ? contactName(contact, c.relayId) : 'Unknown'}</span>
@@ -190,6 +200,15 @@
         </div>
       </div>
       {#if relay.account}
+        {@const mine = relay.account.profile}
+        <div class="me">
+          <Avatar id={app.vault.identity?.account_id ?? ''} url={mine?.avatarUrl} size={48} stamp={false} />
+          <div class="me-text">
+            <p class="me-name">{mine?.text.name ?? 'No public profile'}</p>
+            <p class="muted small">{mine ? 'Visible to anyone who looks you up here' : 'You appear as your address only'}</p>
+          </div>
+          <button class="btn quiet small-btn" onclick={editProfile}>{mine ? 'Edit' : 'Set up'}</button>
+        </div>
         <div>
           <p class="label">Your address</p>
           <button class="mine" onclick={copyAddress}><span>{addressOf(relay)}</span><span class="copy">{copied ? 'Copied' : 'Copy'}</span></button>
@@ -222,7 +241,38 @@
   {/if}
 </dialog>
 
+<dialog bind:this={profileDialog}>
+  <div class="dialog-body">
+    {#key profileKey}
+      {#if relay}<ProfileEditor relayId={relay.id} onDone={() => profileDialog?.close()} />{/if}
+    {/key}
+  </div>
+</dialog>
+
 <style>
+  .me {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    padding: 0.8rem;
+    border-radius: var(--radius-s);
+    background: var(--fog);
+  }
+  .me-text {
+    flex: 1;
+    min-width: 0;
+  }
+  .me-name {
+    font-weight: 650;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .small-btn {
+    min-height: 2.1rem;
+    padding: 0 0.85rem;
+    font-size: var(--t-sm);
+  }
   .shell {
     height: 100%;
     display: grid;

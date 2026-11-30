@@ -1,8 +1,9 @@
 <script lang="ts">
   import { tick } from 'svelte'
-  import { app, relayById, contactName, send, retry, markRead, markVerified, unverify, safetyCode, setNickname } from './app.svelte'
+  import { app, relayById, contactName, profileOf, lookalikeOf, send, retry, markRead, markVerified, unverify, safetyCode, setNickname } from './app.svelte'
   import type { Conversation } from './types'
   import Postmark from './Postmark.svelte'
+  import Avatar from './Avatar.svelte'
   import { dayLabel, formatTime } from './time'
 
   let { conv, onBack }: { conv: Conversation; onBack: () => void } = $props()
@@ -11,13 +12,27 @@
   let scroller = $state<HTMLDivElement>()
   let verifyDialog = $state<HTMLDialogElement>()
   let code = $state('')
-  let editingName = $state(false)
+  let contactDialog = $state<HTMLDialogElement>()
   let nameDraft = $state('')
 
   const contact = $derived(app.vault.contacts[conv.contactId])
   const relay = $derived(relayById(conv.relayId))
   const address = $derived(relay && contact ? `${contact.addresses[relay.id]}@${relay.host}` : '')
   const verified = $derived(!!contact?.verifiedAt && !contact?.identityWarning)
+  const profile = $derived(profileOf(contact, conv.relayId))
+  const lookalike = $derived(contact ? lookalikeOf(contact, conv.relayId) : undefined)
+
+  // Links from the profile (§31.5). Built only from validated values and
+  // opened only when the user clicks.
+  const linkDefs: { key: string; label: string; href: (v: string) => string; show: (v: string) => string }[] = [
+    { key: 'url', label: 'Website', href: (v) => v, show: (v) => v.replace(/^https:\/\//, '').replace(/\/$/, '') },
+    { key: 'com.x', label: 'X', href: (v) => `https://x.com/${v}`, show: (v) => `@${v}` },
+    { key: 'com.github', label: 'GitHub', href: (v) => `https://github.com/${v}`, show: (v) => v },
+    { key: 'social.bsky', label: 'Bluesky', href: (v) => `https://bsky.app/profile/${v}`, show: (v) => `@${v}` },
+    { key: 'org.mastodon', label: 'Mastodon', href: (v) => { const [u, h] = v.split('@'); return `https://${h}/@${u}` }, show: (v) => `@${v}` },
+    { key: 'org.telegram', label: 'Telegram', href: (v) => `https://t.me/${v}`, show: (v) => `t.me/${v}` },
+  ]
+  const profileLinks = $derived(linkDefs.filter((d) => profile?.text[d.key]).map((d) => ({ ...d, value: profile!.text[d.key] })))
 
   // Group consecutive messages by day for date headings.
   const days = $derived.by(() => {
@@ -56,10 +71,14 @@
     verifyDialog?.showModal()
   }
 
+  function openContact() {
+    nameDraft = contact?.nickname ?? ''
+    contactDialog?.showModal()
+  }
+
   async function saveName(e: SubmitEvent) {
     e.preventDefault()
     await setNickname(conv.contactId, nameDraft)
-    editingName = false
   }
 
   const stateLabel: Record<string, string> = {
@@ -75,20 +94,13 @@
     <button class="back" onclick={onBack} aria-label="Back to letters">
       <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M15 5l-7 7 7 7" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" /></svg>
     </button>
-    <Postmark id={conv.contactId} size={44} label="Postmark for this contact" />
-    <div class="who">
-      {#if editingName}
-        <form onsubmit={saveName} class="name-form">
-          <!-- svelte-ignore a11y_autofocus -->
-          <input class="field name-field" name="nickname" bind:value={nameDraft} placeholder="Name only you will see" autofocus onblur={() => (editingName = false)} />
-        </form>
-      {:else}
-        <button class="name" onclick={() => ((nameDraft = contact?.nickname ?? ''), (editingName = true))} title="Set a name only you will see">
-          {contact ? contactName(contact, conv.relayId) : 'Unknown'}
-        </button>
-      {/if}
-      {#if contact && contactName(contact, conv.relayId) !== address}<span class="addr">{address}</span>{/if}
-    </div>
+    <button class="who" onclick={openContact} title="Contact details">
+      <Avatar id={conv.contactId} url={profile?.avatarUrl} size={44} label="" />
+      <span class="who-text">
+        <span class="name"><bdi>{contact ? contactName(contact, conv.relayId) : 'Unknown'}</bdi></span>
+        {#if contact && contactName(contact, conv.relayId) !== address}<span class="addr">{address}</span>{/if}
+      </span>
+    </button>
     <button class="trust" class:verified class:warning={!!contact?.identityWarning} onclick={openVerify}>
       {#if contact?.identityWarning}
         Identity changed
@@ -101,6 +113,12 @@
     </button>
   </header>
 
+  {#if lookalike && !contact?.identityWarning}
+    <p class="banner" role="alert">
+      This account uses the same name as {contactName(lookalike)}, whom you've verified, but it's a different account. Check the
+      address before trusting it.
+    </p>
+  {/if}
   {#if contact?.identityWarning}
     <p class="banner" role="alert">{contact.identityWarning} Compare safety codes again before sending anything sensitive.</p>
   {/if}
@@ -142,6 +160,64 @@
     <button class="btn" disabled={!draft.trim()}>Send</button>
   </form>
 </div>
+
+<dialog bind:this={contactDialog}>
+  {#if contact}
+    <div class="contact">
+      <div class="contact-head">
+        <Avatar id={conv.contactId} url={profile?.avatarUrl} size={88} />
+        <div class="contact-names">
+          <h2><bdi>{contactName(contact, conv.relayId)}</bdi></h2>
+          {#if contact.nickname && profile?.text.name}<p class="muted small">Calls themself <bdi>{profile.text.name}</bdi></p>{/if}
+          <p class="contact-addr">{address}</p>
+          {#if profile?.text.pronouns || profile?.text.location}
+            <p class="muted small">
+              {#if profile.text.pronouns}<bdi>{profile.text.pronouns}</bdi>{/if}{#if profile.text.pronouns && profile.text.location}<span class="sep" aria-hidden="true">·</span>{/if}{#if profile.text.location}<bdi>{profile.text.location}</bdi>{/if}
+            </p>
+          {/if}
+        </div>
+      </div>
+
+      {#if profile?.text.description}<p class="bio"><bdi>{profile.text.description}</bdi></p>{/if}
+
+      {#if profileLinks.length}
+        <ul class="links">
+          {#each profileLinks as l (l.key)}
+            <li>
+              <span class="link-label">{l.label}</span>
+              <a href={l.href(l.value)} target="_blank" rel="noopener noreferrer nofollow"><bdi>{l.show(l.value)}</bdi></a>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+
+      {#if profile}
+        <p class="claim">
+          Name, picture and links are published by this person and signed with their key, but nobody has checked them. Who
+          they really are rests on the safety code.
+        </p>
+      {:else}
+        <p class="claim">This person hasn't published a profile on {relay?.host}.</p>
+      {/if}
+
+      <form class="nick" onsubmit={saveName}>
+        <label for="nickname" class="nick-label">Your name for them</label>
+        <div class="nick-row">
+          <input id="nickname" name="nickname" class="field" bind:value={nameDraft} placeholder={profile?.text.name ?? 'Only you will see this'} autocomplete="off" />
+          <button class="btn quiet small-btn" disabled={(nameDraft.trim() || undefined) === contact.nickname}>Save</button>
+        </div>
+        <p class="muted small">Overrides their published name everywhere on this device.</p>
+      </form>
+
+      <div class="row">
+        <button class="btn quiet" onclick={() => { contactDialog?.close(); openVerify() }}>
+          {verified ? 'View safety code' : 'Compare safety codes'}
+        </button>
+        <button class="btn quiet" onclick={() => contactDialog?.close()}>Close</button>
+      </div>
+    </div>
+  {/if}
+</dialog>
 
 <dialog bind:this={verifyDialog}>
   <div class="verify">
@@ -201,26 +277,125 @@
   .who {
     flex: 1;
     min-width: 0;
-    display: grid;
-    align-content: center;
-  }
-  .name {
-    justify-self: start;
+    display: flex;
+    align-items: center;
+    gap: 0.8rem;
     border: none;
     background: none;
-    padding: 0;
+    padding: 0.2rem 0.4rem 0.2rem 0.2rem;
+    margin-left: -0.2rem;
+    border-radius: 999px;
+    cursor: pointer;
+    text-align: left;
+  }
+  .who:hover {
+    background: var(--fog);
+  }
+  .who-text {
+    min-width: 0;
+    display: grid;
+  }
+  .name {
     font-size: var(--t-md);
     font-weight: 650;
-    cursor: text;
-    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .name-field {
-    min-height: 2rem;
-    font-size: var(--t-base);
-    max-width: 18rem;
+  .contact {
+    padding: clamp(1.25rem, 4vw, 2rem);
+    display: grid;
+    gap: 1.1rem;
+  }
+  .contact-head {
+    display: flex;
+    gap: 1.1rem;
+    align-items: center;
+  }
+  .contact-names {
+    min-width: 0;
+    display: grid;
+    gap: 0.15rem;
+  }
+  .contact-names h2 {
+    font-size: var(--t-lg);
+    font-weight: 650;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+  }
+  .contact-addr {
+    font-size: var(--t-sm);
+    font-weight: 600;
+    word-break: break-all;
+  }
+  .small {
+    font-size: var(--t-sm);
+  }
+  .sep {
+    margin: 0 0.4em;
+  }
+  .bio {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    line-height: 1.5;
+  }
+  .links {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0;
+    border-top: 1px solid var(--rule);
+  }
+  .links li {
+    display: flex;
+    gap: 1rem;
+    justify-content: space-between;
+    align-items: baseline;
+    padding: 0.55rem 0;
+    border-bottom: 1px solid var(--rule);
+    font-size: var(--t-sm);
+  }
+  .link-label {
+    color: var(--graphite);
+    flex: none;
+  }
+  .links a {
+    color: var(--ink);
+    font-weight: 600;
+    text-underline-offset: 0.2em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+  .claim {
+    font-size: var(--t-xs);
+    color: var(--graphite);
+    line-height: 1.45;
+    padding: 0.7rem 0.8rem;
+    border-radius: var(--radius-s);
+    background: var(--fog);
+  }
+  .nick {
+    display: grid;
+    gap: 0.4rem;
+  }
+  .nick-label {
+    font-size: var(--t-sm);
+    font-weight: 600;
+  }
+  .nick-row {
+    display: flex;
+    gap: 0.5rem;
+  }
+  .nick-row .field {
+    flex: 1;
+    min-height: 2.5rem;
+  }
+  .small-btn {
+    min-height: 2.5rem;
+    padding: 0 1rem;
   }
   .addr {
     font-size: var(--t-xs);
