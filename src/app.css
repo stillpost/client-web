@@ -1,0 +1,214 @@
+@import '@fontsource-variable/schibsted-grotesk';
+
+:root {
+  /* Stillpost: ink on cool paper. Patina means verified; wax means caution. */
+  --fog: #e8ebe6;
+  --sheet: #f7f8f5;
+  --ink: #1b1f3b;
+  --ink-soft: #2b3058;
+  --graphite: #5b6170;
+  --rule: #d3d7d0;
+  /* Received letters: a surface one step off the conversation pane. */
+  --bubble: #e8ebe6;
+  --rule-strong: #b9beb6;
+  --patina: #2e7a68;
+  --patina-wash: #dcebe5;
+  --wax: #a3243b;
+  --wax-wash: #f3e1e3;
+  --on-ink: #f2f3ee;
+  --focus: #3d5a8a;
+
+  /* Postmark inks (identity colours), tuned per theme. */
+  --pm-0: #1b1f3b;
+  --pm-1: #2e7a68;
+  --pm-2: #a3243b;
+  --pm-3: #3d5a8a;
+  --pm-4: #7a5c1e;
+  --pm-5: #5a3d7a;
+
+  --font: 'Schibsted Grotesk Variable', system-ui, sans-serif;
+  /* Type scale (ratio ~1.25, base 15px) */
+  --t-xs: 0.75rem;
+  --t-sm: 0.8125rem;
+  --t-base: 0.9375rem;
+  --t-md: 1.0625rem;
+  --t-lg: 1.375rem;
+  --t-xl: 2rem;
+  --t-display: clamp(2.25rem, 5vw, 3.5rem);
+
+  --radius-s: 6px;
+  --radius-m: 14px;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+
+  color-scheme: light;
+  font-family: var(--font);
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--ink);
+  background: var(--fog);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    /* The post office at night. */
+    --fog: #12152a;
+    --sheet: #191d36;
+    --ink: #e4e6ee;
+    --ink-soft: #c9cde0;
+    --graphite: #959bb2;
+    --rule: #2a2f4d;
+    --bubble: #272c4c;
+    --rule-strong: #3a4066;
+    --patina: #5cb59f;
+    --patina-wash: #1a3530;
+    --wax: #e0687c;
+    --wax-wash: #3a1d27;
+    --on-ink: #12152a;
+    --focus: #8aa8e0;
+    --pm-0: #cfd3f2;
+    --pm-1: #66c2ab;
+    --pm-2: #ec7b8e;
+    --pm-3: #93b2ec;
+    --pm-4: #dbb466;
+    --pm-5: #bea0ea;
+    color-scheme: dark;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+
+#app {
+  height: 100%;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+/* Buttons: one primary voice (ink), one quiet voice (text). */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.5rem;
+  padding: 0 1.1rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--on-ink);
+  font-weight: 600;
+  font-size: var(--t-base);
+  cursor: pointer;
+  transition: background 120ms var(--ease), opacity 120ms;
+}
+.btn:hover {
+  background: var(--ink-soft);
+}
+.btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.btn.quiet {
+  background: transparent;
+  color: var(--ink);
+  border-color: var(--rule-strong);
+}
+.btn.quiet:hover {
+  background: var(--sheet);
+}
+.btn.patina {
+  background: var(--patina);
+  color: #fff;
+}
+.btn.danger {
+  background: transparent;
+  color: var(--wax);
+  border-color: color-mix(in srgb, var(--wax) 40%, transparent);
+}
+
+.field {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0 0.9rem;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-s);
+  background: var(--sheet);
+  font-size: var(--t-md);
+}
+.field::placeholder {
+  color: var(--graphite);
+}
+
+.muted {
+  color: var(--graphite);
+}
+
+.error {
+  color: var(--wax);
+  font-size: var(--t-sm);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+dialog {
+  border: none;
+  padding: 0;
+  border-radius: var(--radius-m);
+  background: var(--sheet);
+  color: var(--ink);
+  max-width: min(34rem, calc(100vw - 2rem));
+  width: 100%;
+}
+dialog::backdrop {
+  background: color-mix(in srgb, var(--ink) 35%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}

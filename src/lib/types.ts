@@ -1,0 +1,89 @@
+// Local data model. Everything here lives only inside the encrypted vault.
+
+/** Private identity: account root + device keys, as FIPS seeds (hex). */
+export interface Identity {
+  root_seed: string
+  sign_seed: string
+  enc_seed: string
+  device_id: string
+  account_id: string
+  root_spki: string
+  signing_spki: string
+  encryption_spki: string
+}
+
+/** A relay as verified from its root-signed descriptor and pinned by the user. */
+export interface RelayInfo {
+  server_id: string
+  root_fingerprint: string
+  service_signing_spki: string
+  service_encryption_spki: string
+  base_url: string
+  sequence: number
+  expires_at: number
+  descriptor: string
+}
+
+export interface Prekey {
+  seed: string
+  ski: string
+  expires_at: number
+}
+
+export interface Relay {
+  id: string // server id
+  url: string // URL the user typed, used for transport
+  host: string // address host (authority of the relay's base URL)
+  info: RelayInfo
+  trustedAt: number
+  account?: {
+    username: string
+    credentialId: string
+    prekeys: Prekey[]
+    createdAt: number
+  }
+  lastSync?: number
+  syncError?: string
+  rejected: number // envelopes that failed verification and were discarded
+}
+
+export interface Contact {
+  accountId: string
+  rootSpki: string
+  nickname?: string
+  verifiedAt?: number
+  /** Relay-scoped addresses: relay id -> username */
+  addresses: Record<string, string>
+  /** Set when an address we knew now resolves to a different account. */
+  identityWarning?: string
+}
+
+export type MessageState = 'sending' | 'sent' | 'waiting' | 'failed' | 'received'
+
+export interface Message {
+  id: string // message id (hex); local id for unsent
+  from: 'me' | 'them'
+  text: string
+  at: number
+  state: MessageState
+  detail?: string
+}
+
+export interface Conversation {
+  id: string // relay id + ':' + contact account id
+  relayId: string
+  contactId: string
+  messages: Message[]
+  unread: number
+  updatedAt: number
+}
+
+export interface Vault {
+  version: 1
+  identity?: Identity
+  relays: Relay[]
+  contacts: Record<string, Contact>
+  conversations: Record<string, Conversation>
+}
+
+export const emptyVault = (): Vault => ({ version: 1, relays: [], contacts: {}, conversations: {} })
