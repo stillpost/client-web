@@ -95,3 +95,52 @@ export async function eraseVault(): Promise<void> {
     req.onerror = () => reject(req.error)
   })
 }
+
+// ---------------------------------------------------------------------------
+// Encrypted blob store (attachments, §14): one record per 1 MiB chunk,
+// sealed under the same non-extractable key. The record name is the AES-GCM
+// associated data, so stored chunks cannot be swapped between files or
+// positions without detection.
+// ---------------------------------------------------------------------------
+
+const blobKey = (fileId: string, index: number) => `blob:${fileId}:${index.toString().padStart(6, '0')}`
+
+export async function putChunk(fileId: string, index: number, bytes: Uint8Array): Promise<void> {
+  const db = await (dbp ??= open())
+  const key = await (keyp ??= wrapKey())
+  const name = blobKey(fileId, index)
+  const iv = crypto.getRandomValues(new Uint8Array(12))
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(name) }, key, bytes as Uint8Array<ArrayBuffer>)
+  await put(db, name, { iv, ct })
+}
+
+export async function getChunk(fileId: string, index: number): Promise<Uint8Array<ArrayBuffer> | null> {
+  const db = await (dbp ??= open())
+  const key = await (keyp ??= wrapKey())
+  const name = blobKey(fileId, index)
+  const sealed = await get<{ iv: Uint8Array<ArrayBuffer>; ct: ArrayBuffer }>(db, name)
+  if (!sealed) return null
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: sealed.iv, additionalData: new TextEncoder().encode(name) }, key, sealed.ct)
+  return new Uint8Array(pt)
+}
+
+/** Reassembles a stored file as a Blob of its decrypted chunks. */
+export async function getFile(fileId: string, chunks: number, type: string): Promise<Blob | null> {
+  const parts: Uint8Array<ArrayBuffer>[] = []
+  for (let i = 0; i < chunks; i++) {
+    const c = await getChunk(fileId, i)
+    if (!c) return null
+    parts.push(c)
+  }
+  return new Blob(parts, { type })
+}
+
+export async function deleteFile(fileId: string): Promise<void> {
+  const db = await (dbp ??= open())
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite')
+    tx.objectStore(STORE).delete(IDBKeyRange.bound(`blob:${fileId}:`, `blob:${fileId}:￿`))
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error)
+  })
+}

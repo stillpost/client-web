@@ -1,14 +1,15 @@
 <script lang="ts">
   import { tick } from 'svelte'
-  import { app, relayById, contactName, profileOf, lookalikeOf, send, retry, markRead, markVerified, unverify, safetyCode, setNickname } from './app.svelte'
+  import { app, relayById, contactName, profileOf, lookalikeOf, send, retry, markRead, markVerified, unverify, safetyCode, setNickname, sendFile } from './app.svelte'
   import type { Conversation } from './types'
   import Postmark from './Postmark.svelte'
   import Avatar from './Avatar.svelte'
+  import Composer from './Composer.svelte'
+  import AttachmentView from './AttachmentView.svelte'
   import { dayLabel, formatTime } from './time'
 
   let { conv, onBack }: { conv: Conversation; onBack: () => void } = $props()
 
-  let draft = $state('')
   let scroller = $state<HTMLDivElement>()
   let verifyDialog = $state<HTMLDialogElement>()
   let code = $state('')
@@ -51,19 +52,8 @@
     tick().then(() => scroller?.scrollTo({ top: scroller.scrollHeight }))
   })
 
-  async function submit(e?: Event) {
-    e?.preventDefault()
-    const text = draft
-    if (!text.trim()) return
-    draft = ''
-    await send(conv.id, text)
-  }
-
-  function onKey(e: KeyboardEvent) {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-      e.preventDefault()
-      submit()
-    }
+  async function sendFiles(files: File[], caption: string) {
+    for (const [i, f] of files.entries()) await sendFile(conv.id, f, { caption: i === 0 ? caption : '' })
   }
 
   async function openVerify() {
@@ -135,7 +125,8 @@
       <ol class="messages">
         {#each day.items as m (m.id)}
           <li class="msg {m.from}" class:pending={m.state === 'sending'}>
-            <div class="bubble">{m.text}</div>
+            {#if m.attachment}<AttachmentView a={m.attachment} convId={conv.id} msgId={m.id} mine={m.from === 'me'} />{/if}
+                {#if m.text || !m.attachment}<div class="bubble">{m.text}</div>{/if}
             <div class="meta">
               <span class="tabular">{formatTime(m.at)}</span>
               {#if m.from === 'me' && m.state !== 'sent'}
@@ -158,12 +149,7 @@
       </ol>
     {/each}
   </div>
-
-  <form class="composer" onsubmit={submit}>
-    <label class="visually-hidden" for="draft">Letter</label>
-    <textarea id="draft" name="draft" bind:value={draft} onkeydown={onKey} rows="1" placeholder="Write a letter"></textarea>
-    <button class="btn" disabled={!draft.trim()}>Send</button>
-  </form>
+  <Composer placeholder="Write a letter" onText={(t) => send(conv.id, t)} onFiles={sendFiles} onVoice={(b) => sendFile(conv.id, b, { name: 'Voice note', voice: true })} />
 </div>
 
 <dialog bind:this={contactDialog}>
@@ -535,28 +521,6 @@
     font-size: inherit;
   }
 
-  .composer {
-    display: flex;
-    align-items: flex-end;
-    gap: 0.6rem;
-    padding: 0.8rem 1.25rem 1rem;
-    border-top: 1px solid var(--rule);
-  }
-  textarea {
-    flex: 1;
-    resize: none;
-    field-sizing: content;
-    max-height: 10rem;
-    min-height: 2.5rem;
-    padding: 0.55rem 0.9rem;
-    border: 1px solid var(--rule-strong);
-    border-radius: 20px;
-    background: var(--fog);
-    line-height: 1.45;
-  }
-  textarea::placeholder {
-    color: var(--graphite);
-  }
 
   .verify {
     padding: clamp(1.25rem, 4vw, 2rem);

@@ -119,6 +119,16 @@
     const last = c.messages[c.messages.length - 1]
     if (!last) return 'No letters yet'
     if (last.from === 'event') return last.text
+    if (last.attachment) {
+      const a = last.attachment
+      const label = a.kind === 'image' ? 'Photo' : a.kind === 'video' ? 'Video' : a.kind === 'voice' ? 'Voice note' : a.kind === 'audio' ? 'Audio' : (a.manifest.name ?? 'File')
+      const body = last.text ? `${label} · ${last.text}` : label
+      if (c.groupId && last.from === 'them') {
+        const g = app.vault.groups[c.groupId]
+        return `${memberName(g?.state.members.find((m) => m.account_id === last.sender), last.sender)}: ${body}`
+      }
+      return (last.from === 'me' ? 'You: ' : '') + body
+    }
     if (c.groupId && last.from === 'them') {
       const g = app.vault.groups[c.groupId]
       return `${memberName(g?.state.members.find((m) => m.account_id === last.sender), last.sender)}: ${last.text}`
