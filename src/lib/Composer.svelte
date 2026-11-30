@@ -2,6 +2,7 @@
   // Message composer: text, files (picker, paste, drop), and voice notes.
   // Files are staged with an optional caption before anything is sent.
   import { formatSize } from './attachments'
+  import { browserDsp, cleanVoice } from './voice'
 
   let {
     placeholder,
@@ -73,14 +74,16 @@
   async function startVoice() {
     recError = ''
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: browserDsp(true) })
+      const clean = await cleanVoice(stream) // local noise reduction before recording
       const type = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4'].find((t) => MediaRecorder.isTypeSupported(t))
-      const r = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 32000 } : undefined)
+      const r = new MediaRecorder(clean.stream, type ? { mimeType: type, audioBitsPerSecond: 32000 } : undefined)
       parts = []
       cancelled = false
       r.ondataavailable = (ev) => ev.data.size && parts.push(ev.data)
       r.onstop = () => {
         stream.getTracks().forEach((t) => t.stop())
+        clean.close()
         if (ticker) clearInterval(ticker)
         const blob = new Blob(parts, { type: (r.mimeType || 'audio/webm').split(';')[0] })
         rec = null

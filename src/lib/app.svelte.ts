@@ -1348,3 +1348,20 @@ export async function eraseEverything() {
   await eraseVault()
   location.reload()
 }
+
+// Internals the call engine (calls.svelte.ts) builds on.
+export const callSupport = {
+  identity: () => identity(),
+  lookup: (relay: Relay, address: string) => lookup(relay, address),
+  persist: () => persist(),
+  conversationFor: (relayId: string, contactId: string) => conversationFor(relayId, contactId),
+  /** Appends a call record to a 1:1 conversation. */
+  event(relayId: string, contactId: string, text: string, at = now()) {
+    const conv = conversationFor(relayId, contactId)
+    conv.messages.push({ id: `event-${crypto.randomUUID()}`, from: 'event', text, at, state: 'received' })
+    conv.updatedAt = Math.max(conv.updatedAt, at)
+  },
+  consumePrekey(relay: Relay, ski: string | null) {
+    if (relay.account && ski) relay.account.prekeys = relay.account.prekeys.filter((p) => p.ski !== ski)
+  },
+}

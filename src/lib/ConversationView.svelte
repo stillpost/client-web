@@ -5,6 +5,7 @@
   import Postmark from './Postmark.svelte'
   import Avatar from './Avatar.svelte'
   import Composer from './Composer.svelte'
+  import { calls, startCall } from './calls.svelte'
   import AttachmentView from './AttachmentView.svelte'
   import { dayLabel, formatTime } from './time'
 
@@ -61,6 +62,16 @@
     verifyDialog?.showModal()
   }
 
+  let callError = $state('')
+  async function call(video: boolean) {
+    callError = ''
+    try {
+      await startCall(conv.relayId, conv.contactId, video)
+    } catch (e) {
+      callError = e instanceof Error ? e.message : String(e)
+    }
+  }
+
   function openContact() {
     nameDraft = contact?.nickname ?? ''
     contactDialog?.showModal()
@@ -91,6 +102,12 @@
         {#if contact && contactName(contact, conv.relayId) !== address}<span class="addr">{address}</span>{/if}
       </span>
     </button>
+    <button class="icon-btn" onclick={() => call(false)} disabled={!!calls.current} aria-label="Voice call" title="Voice call">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6.6 3.5l2.6 3.3-1.6 2.1a12 12 0 006.5 6.5l2.1-1.6 3.3 2.6-1.5 3.1C10.6 19.7 4.3 13.4 3.5 6.1z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /></svg>
+    </button>
+    <button class="icon-btn" onclick={() => call(true)} disabled={!!calls.current} aria-label="Video call" title="Video call">
+      <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><rect x="3" y="6.5" width="12.5" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.6" /><path d="M16.5 10.5l4.5-3v9l-4.5-3z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /></svg>
+    </button>
     <button class="trust" class:verified class:warning={!!contact?.identityWarning} onclick={openVerify}>
       {#if contact?.identityWarning}
         Identity changed
@@ -103,6 +120,9 @@
     </button>
   </header>
 
+  {#if callError}
+    <p class="banner" role="alert">{callError}</p>
+  {/if}
   {#if lookalike && !contact?.identityWarning}
     <p class="banner" role="alert">
       This account uses the same name as {contactName(lookalike)}, whom you've verified, but it's a different account. Check the
@@ -124,6 +144,9 @@
       <h3 class="day">{day.label}</h3>
       <ol class="messages">
         {#each day.items as m (m.id)}
+          {#if m.from === 'event'}
+            <li class="event"><span>{m.text} · {formatTime(m.at)}</span></li>
+          {:else}
           <li class="msg {m.from}" class:pending={m.state === 'sending'}>
             {#if m.attachment}<AttachmentView a={m.attachment} convId={conv.id} msgId={m.id} mine={m.from === 'me'} />{/if}
                 {#if m.text || !m.attachment}<div class="bubble">{m.text}</div>{/if}
@@ -145,6 +168,7 @@
               </div>
             {/if}
           </li>
+          {/if}
         {/each}
       </ol>
     {/each}
@@ -394,6 +418,37 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .icon-btn {
+    flex: none;
+    width: 2.4rem;
+    height: 2.4rem;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    border: none;
+    background: none;
+    color: var(--graphite);
+    cursor: pointer;
+  }
+  .icon-btn:hover:not(:disabled) {
+    color: var(--ink);
+    background: var(--fog);
+  }
+  .icon-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+  .event {
+    justify-self: center;
+    font-size: var(--t-xs);
+    color: var(--graphite);
+  }
+  .event span {
+    display: inline-block;
+    padding: 0.35rem 0.8rem;
+    border-radius: 999px;
+    border: 1px solid var(--rule);
   }
   .trust {
     flex: none;
