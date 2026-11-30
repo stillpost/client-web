@@ -1,9 +1,9 @@
 // Application state and actions. Svelte 5 runes; persisted through the
 // encrypted vault after every mutation.
-import { core, now, Op } from './core'
+import { core, fromHex, now, Op, toHex } from './core'
 import { createPasskey } from './passkey'
 import { control, fetchDescriptor, normalizeUrl, RelayError } from './relay'
-import type { Contact, Conversation, Identity, Message, Prekey, Relay, RelayInfo, Vault } from './types'
+import type { AvatarRef, Contact, Conversation, Identity, Message, Prekey, ProfileView, Relay, RelayInfo, Vault } from './types'
 import { emptyVault } from './types'
 import { eraseVault, loadVault, saveVault } from './vault'
 
@@ -45,8 +45,24 @@ export function shortAddress(address: string): string {
   return `${user.slice(0, 6)}…${user.slice(-4)}@${host}`
 }
 
+/** The verified profile a contact published on a relay, if any. */
+export function profileOf(c: Contact | undefined, relayId?: string | null): ProfileView | undefined {
+  if (!c?.profiles) return undefined
+  return relayId ? c.profiles[relayId] : Object.values(c.profiles)[0]
+}
+
+/** Address of a contact on a relay. */
+export function contactAddress(c: Contact, relayId: string): string {
+  const relay = relayById(relayId)
+  return relay && c.addresses[relayId] ? `${c.addresses[relayId]}@${relay.host}` : ''
+}
+
+/** Local nickname, else the published name (§31.7: nickname overrides),
+ * else the address. */
 export function contactName(c: Contact, relayId?: string): string {
   if (c.nickname) return c.nickname
+  const published = profileOf(c, relayId)?.text.name
+  if (published) return published
   const user = relayId ? c.addresses[relayId] : Object.values(c.addresses)[0]
   const relay = relayById(relayId ?? Object.keys(c.addresses)[0] ?? null)
   return user && relay ? shortAddress(`${user}@${relay.host}`) : c.accountId.slice(0, 12)
@@ -160,6 +176,7 @@ interface Bundle {
   root_spki: string
   manifest: string
   server_id: string
+  profile: string | null
   devices: { device_id: string; signing_spki: string; encryption_spki: string; prekey_id: string | null; prekey_spki: string | null }[]
 }
 
@@ -206,6 +223,140 @@ function upsertContact(relay: Relay, accountId: string, rootSpki: string, userna
   return app.vault.contacts[accountId]
 }
 
+// ---------------------------------------------------------------------------
+// Profiles (§31)
+// ---------------------------------------------------------------------------
+
+interface VerifiedProfile {
+  sequence: number
+  issued_at: number
+  records: Record<string, any>
+}
+
+/** Verifies a profile record against the contact's root key and keeps it
+ * only if its sequence is the highest seen (rollback, §31.7). */
+async function ingestProfile(relay: Relay, c: Contact, record?: string | null) {
+  if (!record) return
+  let p: VerifiedProfile
+  try {
+    p = await core<VerifiedProfile>('verify_profile', { root_spki: c.rootSpki, record })
+  } catch {
+    return // unverifiable profiles are ignored, never shown
+  }
+  c.profiles ??= {}
+  const prev = c.profiles[relay.id]
+  if (prev && prev.sequence >= p.sequence) return
+  const { avatar, ...text } = p.records as Record<string, string> & { avatar?: AvatarRef }
+  const view: ProfileView = { sequence: p.sequence, issuedAt: p.issued_at, text, avatar }
+  if (avatar && prev?.avatar?.digest === avatar.digest) view.avatarUrl = prev.avatarUrl
+  c.profiles[relay.id] = view
+  if (avatar && !view.avatarUrl) void loadAvatar(relay, c.accountId, avatar)
+}
+
+const MAGIC: Record<string, (b: Uint8Array) => boolean> = {
+  'image/png': (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47,
+  'image/jpeg': (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+  'image/webp': (b) => String.fromCharCode(...b.slice(0, 4)) === 'RIFF' && String.fromCharCode(...b.slice(8, 12)) === 'WEBP',
+}
+
+/** Fetches an avatar by digest and shows it only if the bytes match the
+ * signed commitment (§31.7). */
+async function loadAvatar(relay: Relay, accountId: string, ref: AvatarRef) {
+  try {
+    const { avatar } = await control<{ avatar: string }>(await identity(), relay.info, relay.url, Op.profileAvatar, { account_id: accountId, digest: ref.digest })
+    const bytes = fromHex(avatar)
+    if (bytes.length !== ref.length || !MAGIC[ref.media_type]?.(bytes)) return
+    if ((await core<string>('sha384', { data: avatar })) !== ref.digest) return
+    const view = app.vault.contacts[accountId]?.profiles?.[relay.id]
+    if (view?.avatar?.digest !== ref.digest) return // superseded meanwhile
+    view.avatarUrl = `data:${ref.media_type};base64,${base64(bytes)}`
+    await persist()
+  } catch {
+    /* no avatar shown; the postmark stands in */
+  }
+}
+
+function base64(b: Uint8Array): string {
+  let s = ''
+  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000))
+  return btoa(s)
+}
+
+/** A verified contact whose published or chosen name looks the same as
+ * this contact's (§31.7 impersonation warning). */
+export function lookalikeOf(c: Contact, relayId: string): Contact | undefined {
+  if (c.verifiedAt) return undefined
+  const fold = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[\s._\-·]/g, '')
+  const mine = profileOf(c, relayId)?.text.name
+  if (!mine) return undefined
+  const f = fold(mine)
+  return Object.values(app.vault.contacts).find(
+    (o) => o.accountId !== c.accountId && o.verifiedAt && [o.nickname, ...Object.values(o.profiles ?? {}).map((p) => p.text.name)].some((n) => n && fold(n) === f),
+  )
+}
+
+export class ProfileError extends Error {
+  constructor(
+    message: string,
+    public keys: string[],
+  ) {
+    super(message)
+  }
+}
+
+const reasonText: Record<string, string> = {
+  invalid: 'Some fields aren’t in a form the relay accepts.',
+  unsupported: 'This relay doesn’t store some of these fields.',
+  too_large: 'The profile is larger than this relay allows.',
+  avatar: 'The relay couldn’t confirm the picture. Choose it again.',
+  stale: 'A newer profile is already published. Try again.',
+  signature: 'The relay couldn’t verify the profile signature.',
+  account: 'The profile was signed for a different account.',
+}
+
+/** Signs and publishes this account's profile on one relay (§31.6).
+ * `avatar`: new image bytes, 'keep' the published one, or null for none. */
+export async function publishProfile(relayId: string, text: Record<string, string>, avatar: { bytes: Uint8Array; type: string } | 'keep' | null) {
+  const relay = relayById(relayId)
+  if (!relay?.account) throw new Error('No account on this relay.')
+  const id = await identity()
+  const prev = relay.account.profile
+  const records: Record<string, unknown> = { ...text }
+  let ref: AvatarRef | undefined
+  let upload: string | undefined
+  let avatarUrl: string | undefined
+  if (avatar === 'keep' && prev?.avatar) {
+    ref = prev.avatar
+    avatarUrl = prev.avatarUrl
+  } else if (avatar && avatar !== 'keep') {
+    upload = toHex(avatar.bytes)
+    ref = { media_type: avatar.type, digest: await core<string>('sha384', { data: upload }), length: avatar.bytes.length }
+    avatarUrl = `data:${avatar.type};base64,${base64(avatar.bytes)}`
+  }
+  if (ref) records.avatar = ref
+  // Sequence: strictly increasing, and time-based so a restored device
+  // doesn't collide with what it published before.
+  const sequence = Math.max((prev?.sequence ?? 0) + 1, now())
+  let signed: { record: string; records: Record<string, string> }
+  try {
+    signed = await core('sign_profile', { identity: id, records, sequence, now: now() })
+  } catch (e) {
+    const keys = /invalid keys: (.*)$/.exec(String(e))?.[1]?.split(',') ?? []
+    throw new ProfileError('Some fields aren’t valid.', keys)
+  }
+  try {
+    await control(id, relay.info, relay.url, Op.profilePublish, { record: signed.record, avatar: upload })
+  } catch (e) {
+    if (e instanceof RelayError && e.status === 'PROFILE_REJECTED') {
+      throw new ProfileError(reasonText[e.detail?.reason] ?? e.message, e.detail?.keys ?? [])
+    }
+    throw e
+  }
+  const { avatar: _a, ...clean } = signed.records as Record<string, string> & { avatar?: unknown }
+  relay.account.profile = { record: signed.record, sequence, issuedAt: now(), text: clean, avatar: ref, avatarUrl }
+  await persist()
+}
+
 function conversationFor(relayId: string, contactId: string): Conversation {
   const key = `${relayId}:${contactId}`
   app.vault.conversations[key] ??= { id: key, relayId, contactId, messages: [], unread: 0, updatedAt: now() }
@@ -230,7 +381,8 @@ export async function startConversation(address: string): Promise<string> {
   if (user === relay.account!.username) throw new RelayError('SELF', 'That’s your own address.')
   const b = await lookup(relay, clean)
   if (b.account_id === app.vault.identity?.account_id) throw new RelayError('SELF', 'That’s your own account.')
-  upsertContact(relay, b.account_id, b.root_spki, user)
+  const contact = upsertContact(relay, b.account_id, b.root_spki, user)
+  await ingestProfile(relay, contact, b.profile)
   const conv = conversationFor(relay.id, b.account_id)
   app.selectedRelay = relay.id
   app.selectedConversation = conv.id
@@ -312,6 +464,7 @@ async function deliver(relay: Relay, contact: Contact, m: Message) {
       contact.identityWarning = `${username}@${relay.host} now belongs to a different account.`
       throw new RelayError('UNTRUSTED_CONTACT', 'This address now belongs to a different account. Nothing was sent.')
     }
+    void ingestProfile(relay, contact, b.profile)
     const ready = b.devices.filter((d) => d.prekey_spki)
     if (ready.length === 0) throw new RelayError('PREKEYS_EXHAUSTED', 'The recipient has no fresh keys right now. Nothing was sent; try again after they come online.')
     const envelopes: string[] = []
@@ -362,6 +515,7 @@ interface FetchItem {
   sender_root_spki: string
   sender_manifest: string
   sender_signing_spki: string
+  sender_profile: string | null
 }
 
 export async function syncRelay(relay: Relay) {
@@ -385,6 +539,7 @@ export async function syncRelay(relay: Relay) {
         // One-time prekey consumed: delete the private half (§13.2).
         relay.account.prekeys = relay.account.prekeys.filter((p) => p.ski !== msg.prekey_ski)
         const contact = upsertContact(relay, msg.sender_account_id, item.sender_root_spki, item.sender_username)
+        await ingestProfile(relay, contact, item.sender_profile)
         const conv = conversationFor(relay.id, contact.accountId)
         if (!conv.messages.some((m) => m.id === msg.message_id)) {
           conv.messages.push({ id: msg.message_id, from: 'them', text: msg.text ?? '', at: msg.created_at, state: 'received' })

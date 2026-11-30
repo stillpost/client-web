@@ -22,6 +22,26 @@ export interface RelayInfo {
   sequence: number
   expires_at: number
   descriptor: string
+  /** Profile policy (§31.5). Absent on relays pinned before profiles. */
+  profile_policy?: { any_key: boolean; keys: string[]; max_bytes: number }
+}
+
+/** Profile values (§31): text keys, plus the avatar commitment. */
+export type ProfileRecords = Record<string, string> & { avatar?: never }
+export interface AvatarRef {
+  media_type: string
+  digest: string // SHA-384 hex
+  length: number
+}
+
+/** A verified profile as received from a relay. */
+export interface ProfileView {
+  sequence: number
+  issuedAt: number
+  text: Record<string, string>
+  avatar?: AvatarRef
+  /** Verified image as a data: URL, once fetched and digest-checked. */
+  avatarUrl?: string
 }
 
 export interface Prekey {
@@ -41,6 +61,8 @@ export interface Relay {
     credentialId: string
     prekeys: Prekey[]
     createdAt: number
+    /** This account's published profile on this relay (§31). */
+    profile?: ProfileView & { record: string }
   }
   lastSync?: number
   syncError?: string
@@ -56,6 +78,8 @@ export interface Contact {
   addresses: Record<string, string>
   /** Set when an address we knew now resolves to a different account. */
   identityWarning?: string
+  /** Published profiles, per relay: relay id -> highest-sequence view. */
+  profiles?: Record<string, ProfileView>
 }
 
 export type MessageState = 'sending' | 'sent' | 'waiting' | 'failed' | 'received'
