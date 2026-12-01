@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { app, relayById, addressOf, contactName, profileOf, memberName, startConversation, createGroup, markRead, eraseEverything, removeRelay } from './app.svelte'
+  import { app, relayById, addressOf, contactName, strangerName, profileOf, memberName, startConversation, createGroup, markRead, eraseEverything, removeRelay } from './app.svelte'
   import Postmark from './Postmark.svelte'
   import Avatar from './Avatar.svelte'
   import ProfileEditor from './ProfileEditor.svelte'
@@ -214,7 +214,7 @@
                   {/if}
                   <span class="conv-main">
                     <span class="conv-top">
-                      <span class="name"><bdi>{c.groupId ? (app.vault.groups[c.groupId]?.state.name ?? 'Group') : contact ? contactName(contact, c.relayId) : 'Unknown'}</bdi></span>
+                      <span class="name"><bdi>{c.groupId ? (app.vault.groups[c.groupId]?.state.name ?? 'Group') : contact ? contactName(contact, c.relayId) : strangerName(c.contactId)}</bdi></span>
                       <span class="when tabular">{formatWhen(c.updatedAt)}</span>
                     </span>
                     <span class="conv-bottom">
