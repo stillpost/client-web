@@ -58,7 +58,6 @@ export interface Relay {
   trustedAt: number
   account?: {
     username: string
-    credentialId: string
     prekeys: Prekey[]
     createdAt: number
     /** This account's published profile on this relay (§31). */

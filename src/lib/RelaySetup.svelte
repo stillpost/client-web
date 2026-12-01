@@ -1,6 +1,5 @@
 <script lang="ts">
   import { createAccount, checkHandle, handleProblem, inspectRelay, trustRelay, relayById, addressOf } from './app.svelte'
-  import { passkeysAvailable } from './passkey'
   import { untrack } from 'svelte'
   import type { RelayInfo } from './types'
   import Postmark from './Postmark.svelte'
@@ -84,14 +83,12 @@
     error = ''
     status = 'Making your keys on this device…'
     try {
-      const t = setTimeout(() => (status = 'Waiting for your passkey…'), 900)
       await createAccount(relayId, mode === 'handle' ? normalized : null)
-      clearTimeout(t)
       step = 'done'
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       if (/USERNAME_UNAVAILABLE|already has that handle/.test(msg)) availability = 'taken'
-      error = /NotAllowed|cancel/i.test(msg) ? 'The passkey prompt was dismissed. Nothing was created; try again when ready.' : msg
+      error = msg
     } finally {
       busy = false
       status = ''
@@ -148,8 +145,8 @@
     <form class="stack" onsubmit={create}>
       <h2>Create your account on {relay.host}</h2>
       <p class="muted lede">
-        Your keys are made on this device and never leave it. A passkey signs you in to the relay; it's never used to
-        encrypt anything.
+        Your keys are made on this device and never leave it. The relay holds only their public halves; the keys
+        themselves are the account — there is no separate sign-in.
       </p>
 
       <fieldset class="choice">
@@ -217,13 +214,10 @@
         </p>
       {/if}
 
-      {#if !passkeysAvailable()}
-        <p class="error">This browser doesn't support passkeys, so it can't create an account.</p>
-      {/if}
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <div class="actions">
-        <button class="btn" disabled={busy || !passkeysAvailable() || !canCreate}>
-          {busy ? status : 'Create account with a passkey'}
+        <button class="btn" disabled={busy || !canCreate}>
+          {busy ? status : 'Create account'}
         </button>
         {#if !busy}<button type="button" class="btn quiet" onclick={onDone}>Later</button>{/if}
       </div>
