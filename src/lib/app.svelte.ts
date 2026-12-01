@@ -1,7 +1,6 @@
 // Application state and actions. Svelte 5 runes; persisted through the
 // encrypted vault after every mutation.
 import { core, fromHex, now, Op, toHex } from './core'
-import { createPasskey } from './passkey'
 import { control, fetchDescriptor, normalizeUrl, RelayError } from './relay'
 import type { AttachmentRef, AvatarRef, Contact, Conversation, Group, GroupMember, GroupState, Identity, Message, Prekey, ProfileView, ReceivingChain, Relay, RelayInfo, SendingChain, Vault } from './types'
 import { emptyVault } from './types'
@@ -135,7 +134,9 @@ async function makePrekeys(id: Identity, n: number): Promise<{ keep: Prekey[]; r
   return { keep, records }
 }
 
-/** Creates this identity's account on a relay: passkey + device keys. */
+/** Creates this identity's account on a relay: device keys only. The
+ * account is the keys (§5); the relay never sees them, and no separate
+ * authentication credential exists (§8). */
 /** Chosen-handle form (specification §4.5). Returns a reason, or null. */
 export function handleProblem(raw: string): string | null {
   const h = raw.trim().toLowerCase()
@@ -152,7 +153,7 @@ export async function checkHandle(relayId: string, handle: string): Promise<'fre
   const relay = relayById(relayId)
   if (!relay) throw new Error('Unknown relay.')
   try {
-    await control(await identity(), relay.info, relay.url, Op.authChallenge, { unregistered: true, handle: handle.trim().toLowerCase() })
+    await control(await identity(), relay.info, relay.url, Op.handleCheck, { unregistered: true, handle: handle.trim().toLowerCase() })
     return 'free'
   } catch (e) {
     if (e instanceof RelayError && e.status === 'USERNAME_UNAVAILABLE') return 'taken'
@@ -166,20 +167,17 @@ export async function createAccount(relayId: string, handle: string | null = nul
   if (!relay) throw new Error('Unknown relay.')
   const id = await identity()
   const wanted = handle?.trim().toLowerCase() || ''
-  // Naming the handle here makes a taken one fail before the passkey prompt.
-  const ch = await control<{ challenge: string; rp_id: string; timeout: number }>(id, relay.info, relay.url, Op.authChallenge, { unregistered: true, handle: wanted })
-  const pk = await createPasskey({ challenge: ch.challenge, rpId: ch.rp_id, label: wanted ? `${wanted}@${relay.host}` : `Stillpost · ${relay.host}`, timeout: ch.timeout })
+  // Naming the handle at register makes a taken one fail atomically, so no
+  // separate probe round is needed here; the form has already probed.
   const { manifest } = await core<{ manifest: string }>('manifest', { identity: id, now: now() })
   const prekeys = await makePrekeys(id, PREKEY_TARGET)
   const reg = await control<{ username: string; account_id: string }>(id, relay.info, relay.url, Op.register, {
     username: wanted,
     manifest,
-    attestation: pk.attestation,
-    client_data: pk.clientData,
     prekeys: prekeys.records,
   })
   if (reg.account_id !== id.account_id) throw new Error('The relay registered a different account than this device holds. Aborted.')
-  relay.account = { username: reg.username, credentialId: pk.credentialId, prekeys: prekeys.keep, createdAt: now() }
+  relay.account = { username: reg.username, prekeys: prekeys.keep, createdAt: now() }
   await persist()
   void syncRelay(relay)
 }

@@ -34,7 +34,8 @@ export async function sha384Blob(b: Blob, onProgress?: (done: number) => void): 
 
 export const now = (): number => Math.floor(Date.now() / 1000)
 
-// Control operation codes (SPT/1 control registry).
+// Control operation codes (SPT/1 control registry). Codes are never
+// reused: 8 was the retired passkey assertion operation (§8).
 export const Op = {
   register: 1,
   lookup: 2,
@@ -42,8 +43,7 @@ export const Op = {
   send: 4,
   fetch: 5,
   ack: 6,
-  authChallenge: 7,
-  authAssert: 8,
+  handleCheck: 7,
   profilePublish: 9,
   profileAvatar: 10,
   subscribe: 11,

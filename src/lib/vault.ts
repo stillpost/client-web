@@ -8,8 +8,9 @@
 // Limits, stated plainly: this protects against script-level reads of the
 // stored data and casual disk inspection. It is not hardware-backed in
 // every browser, and someone with full access to the browser profile and
-// the browser itself can still use the key. A passkey-PRF-derived wrapping
-// key is the planned upgrade where browsers support it.
+// the browser itself can still use the key. A wrapping key derived from a
+// hardware-backed credential is the planned upgrade where browsers support
+// it.
 import { emptyVault, type Vault } from './types'
 
 const DB = 'stillpost'

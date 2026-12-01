@@ -44,7 +44,6 @@ const messages: Record<string, string> = {
   ACCOUNT_NOT_FOUND: 'No account with that address on this relay.',
   SERVER_MISMATCH: 'That address belongs to a different relay. Add that relay and create an account there to write to its members.',
   PREKEYS_EXHAUSTED: 'The recipient has no fresh keys right now. The letter will go once they come back online.',
-  PASSKEY_INVALID: 'The passkey check failed. Try again.',
   USERNAME_UNAVAILABLE: 'Someone on this relay already has that handle. Pick another.',
   QUEUE_FULL: 'The recipient’s mailbox on this relay is full. The letter will go once they collect their mail.',
   PROFILE_REJECTED: 'The relay refused this profile.',

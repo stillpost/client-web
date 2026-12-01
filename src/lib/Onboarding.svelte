@@ -18,7 +18,7 @@
       collect them, and it can't read a word.
     </p>
     <ul class="facts">
-      <li>No phone number, no email, no password. A passkey signs you in.</li>
+      <li>No phone number, no email, no password. Your keys are the account.</li>
       <li>Your keys are made on this device and never uploaded.</li>
       <li>Post-quantum cryptography throughout: ML-KEM and ML-DSA.</li>
     </ul>
