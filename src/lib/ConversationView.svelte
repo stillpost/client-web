@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte'
-  import { app, relayById, contactName, profileOf, lookalikeOf, send, retry, markRead, markVerified, unverify, safetyCode, setNickname, sendFile } from './app.svelte'
+  import { app, relayById, contactName, strangerName, profileOf, lookalikeOf, send, retry, markRead, markVerified, unverify, safetyCode, setNickname, sendFile } from './app.svelte'
   import type { Conversation } from './types'
   import Postmark from './Postmark.svelte'
   import Avatar from './Avatar.svelte'
@@ -99,7 +99,7 @@
     <button class="who" onclick={openContact} title="Contact details">
       <Avatar id={conv.contactId} url={profile?.avatarUrl} size={44} label="" />
       <span class="who-text">
-        <span class="name"><bdi>{contact ? contactName(contact, conv.relayId) : 'Unknown'}</bdi></span>
+        <span class="name"><bdi>{contact ? contactName(contact, conv.relayId) : strangerName(conv.contactId)}</bdi></span>
         {#if contact && contactName(contact, conv.relayId) !== address}<span class="addr">{address}</span>{/if}
       </span>
     </button>

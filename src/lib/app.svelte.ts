@@ -66,6 +66,13 @@ export function contactAddress(c: Contact, relayId: string): string {
   return relay && c.addresses[relayId] ? `${c.addresses[relayId]}@${relay.host}` : ''
 }
 
+/** What to call a conversation whose contact record is missing (it shouldn't
+ * happen for new calls; older call records may point at one): never a bare
+ * "Unknown", which would make two different strangers look the same. */
+export function strangerName(accountId: string): string {
+  return `Unknown account ${accountId.slice(0, 8)}`
+}
+
 /** Local nickname, else the published name (§31.7: nickname overrides),
  * else the address. */
 export function contactName(c: Contact, relayId?: string): string {
@@ -1383,6 +1390,13 @@ export const callSupport = {
   groupEvent(groupId: string, text: string, at = now()) {
     const g = app.vault.groups[groupId]
     if (g) groupEvent(g, text, at)
+  },
+  /** Registers the verified sender of a call as a contact, exactly as a
+   * letter from them would, so the call shows who it is (§6, §31). */
+  async knowSender(relay: Relay, item: FetchItem, accountId: string) {
+    const contact = upsertContact(relay, accountId, item.sender_root_spki, item.sender_username)
+    await ingestProfile(relay, contact, item.sender_profile)
+    return contact
   },
   consumePrekey(relay: Relay, ski: string | null) {
     if (relay.account && ski) relay.account.prekeys = relay.account.prekeys.filter((p) => p.ski !== ski)

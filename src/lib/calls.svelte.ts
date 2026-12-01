@@ -7,7 +7,7 @@
 // session, exactly as in a one-to-one call. Joining or leaving never rekeys
 // anyone else, and no shared group media key exists. Secrets live only in
 // memory, inside the leg, for the leg's lifetime.
-import { app, callSupport, contactAddress, contactName, memberName, onCallSignal, relayById, type FetchItem } from './app.svelte'
+import { app, callSupport, contactAddress, contactName, memberName, onCallSignal, relayById, strangerName, type FetchItem } from './app.svelte'
 import { core, now, Op } from './core'
 import { control, RelayError } from './relay'
 import type { Group, GroupMember, Relay } from './types'
@@ -639,6 +639,8 @@ onCallSignal(async (relay: Relay, item: FetchItem) => {
 
   if (sig.type === OFFER) {
     if (sig.expires_at < now() || legs.has(sig.call_id)) return // stale or duplicate
+    // The signal verified against the sender's root key; remember who it is.
+    await callSupport.knowSender(relay, item, sig.sender_account_id)
     const g = sig.group
     if (g && !groupMember(g.group_id, sig.sender_account_id)) return
     const leg: Leg = {
@@ -717,7 +719,7 @@ onCallSignal(async (relay: Relay, item: FetchItem) => {
 export function peerName(c: Call): string {
   if (c.groupId) return app.vault.groups[c.groupId]?.state.name ?? 'Group call'
   const contact = app.vault.contacts[c.contactId]
-  return contact ? contactName(contact, c.relayId) : 'Unknown'
+  return contact ? contactName(contact, c.relayId) : strangerName(c.contactId)
 }
 
 /** Display name of a call participant. */
@@ -727,7 +729,7 @@ export function participantName(c: Call, account: string): string {
     return memberName(g?.state.members.find((m) => m.account_id === account), account)
   }
   const contact = app.vault.contacts[account]
-  return contact ? contactName(contact, c.relayId) : 'Unknown'
+  return contact ? contactName(contact, c.relayId) : strangerName(account)
 }
 
 // Development-only diagnostics (stripped from production builds).
