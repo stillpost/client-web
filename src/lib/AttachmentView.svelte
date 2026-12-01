@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { attachmentUrl, fetchAttachment } from './app.svelte'
+  import { attachmentUrl, attachmentStreamUrl, fetchAttachment } from './app.svelte'
   import { formatDuration, formatSize, thumbUrl } from './attachments'
   import type { AttachmentRef } from './types'
 
@@ -30,7 +30,17 @@
     if (a.status === 'remote' || a.status === 'failed') await fetchAttachment(convId, msgId)
   }
 
+  /** Set when the player streams chunk by chunk instead of from a full download. */
+  let streamSrc = $state<string | undefined>()
+
   async function play() {
+    // Stream when a service worker is available: playback starts at once and
+    // only the chunks being watched are fetched (§14.8). Otherwise download first.
+    if (a.kind === 'video' && !streamSrc) streamSrc = await attachmentStreamUrl(a)
+    if (streamSrc) {
+      playing = true
+      return
+    }
     if (!url) await get()
     if (a.status === 'ready' || mine) playing = true
   }
@@ -72,9 +82,9 @@
     {/if}
   </button>
 {:else if a.kind === 'video'}
-  {#if playing && url}
+  {#if playing && (streamSrc || url)}
     <!-- svelte-ignore a11y_media_has_caption -->
-    <video class="video" src={url} controls autoplay playsinline style:aspect-ratio={ratio}></video>
+    <video class="video" src={streamSrc ?? url} controls autoplay playsinline style:aspect-ratio={ratio}></video>
   {:else}
     <button class="media" style:aspect-ratio={ratio} onclick={play} aria-label="Play {m.name}">
       {#if thumb}<img src={thumb} alt="" />{/if}
