@@ -155,35 +155,41 @@ async function postRaw(relay: Relay, body: Uint8Array, handle: (hexBlob: string)
   await handle(parts.join(''))
 }
 
+/** Authenticated plaintext of one chunk: local store first, else fetched from
+ * the relay, verified against the manifest (§14.6), and stored. */
+export async function fetchChunk(id: Identity, relays: Relay[], att: AttachmentRef, i: number): Promise<Uint8Array> {
+  const m = att.manifest
+  const have = await getChunk(m.file_id, i)
+  if (have) return have // already verified and stored (resume, replay)
+  const loc = att.locations.find((l) => relays.some((r) => r.id === l.server_id && r.account))
+  if (!loc) throw new RelayError('UNREACHABLE', 'This file is stored on a relay where you have no account.')
+  const relay = relays.find((r) => r.id === loc.server_id)!
+  const req = await core<{ blob: string; request_id: string }>('control_request', {
+    identity: id, relay: relay.info, op: 13, body: { transfer_id: loc.transfer_id, index: i }, now: now(),
+  })
+  let res: Response
+  try {
+    res = await fetch(`${relay.url}/v1/control`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: hexBytes(req.blob) })
+  } catch {
+    throw new RelayError('UNREACHABLE', `Couldn't reach ${relay.host}.`)
+  }
+  if (!res.ok) throw new RelayError('TRANSPORT', `The relay rejected the download (HTTP ${res.status}).`)
+  const out = await coreBin<{ status: number; status_name: string }>('transfer_get_open', {
+    identity: id, relay: relay.info, request_id: req.request_id, manifest: m, index: i,
+  }, new Uint8Array(await res.arrayBuffer()))
+  if (out.json.status !== 0) {
+    throw new RelayError(out.json.status_name, out.json.status_name === 'TRANSFER_NOT_FOUND' ? 'This file has expired on the relay (files are kept seven days).' : out.json.status_name === 'TRANSFER_INCOMPLETE' ? 'The sender is still uploading this file.' : `Download failed (${out.json.status_name}).`)
+  }
+  await putChunk(m.file_id, i, out.bytes)
+  return out.bytes
+}
+
 /** Downloads, verifies, and stores a received file; returns it as a Blob. */
 export async function download(id: Identity, relays: Relay[], att: AttachmentRef, onProgress: (f: number) => void): Promise<Blob> {
   const m = att.manifest
   const count = m.chunk_count as number
-  const loc = att.locations.find((l) => relays.some((r) => r.id === l.server_id && r.account))
-  if (!loc) throw new RelayError('UNREACHABLE', 'This file is stored on a relay where you have no account.')
-  const relay = relays.find((r) => r.id === loc.server_id)!
   for (let i = 0; i < count; i++) {
-    if (await getChunk(m.file_id, i)) {
-      onProgress((i + 1) / count)
-      continue // already verified and stored (resume)
-    }
-    const req = await core<{ blob: string; request_id: string }>('control_request', {
-      identity: id, relay: relay.info, op: 13, body: { transfer_id: loc.transfer_id, index: i }, now: now(),
-    })
-    let res: Response
-    try {
-      res = await fetch(`${relay.url}/v1/control`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: hexBytes(req.blob) })
-    } catch {
-      throw new RelayError('UNREACHABLE', `Couldn't reach ${relay.host}.`)
-    }
-    if (!res.ok) throw new RelayError('TRANSPORT', `The relay rejected the download (HTTP ${res.status}).`)
-    const out = await coreBin<{ status: number; status_name: string }>('transfer_get_open', {
-      identity: id, relay: relay.info, request_id: req.request_id, manifest: m, index: i,
-    }, new Uint8Array(await res.arrayBuffer()))
-    if (out.json.status !== 0) {
-      throw new RelayError(out.json.status_name, out.json.status_name === 'TRANSFER_NOT_FOUND' ? 'This file has expired on the relay (files are kept seven days).' : out.json.status_name === 'TRANSFER_INCOMPLETE' ? 'The sender is still uploading this file.' : `Download failed (${out.json.status_name}).`)
-    }
-    await putChunk(m.file_id, i, out.bytes)
+    await fetchChunk(id, relays, att, i)
     onProgress((i + 1) / count)
   }
   const blob = await getFile(m.file_id, count, m.media_type || 'application/octet-stream')

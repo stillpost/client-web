@@ -6,6 +6,7 @@ import { control, fetchDescriptor, normalizeUrl, RelayError } from './relay'
 import type { AttachmentRef, AvatarRef, Contact, Conversation, Group, GroupMember, GroupState, Identity, Message, Prekey, ProfileView, ReceivingChain, Relay, RelayInfo, SendingChain, Vault } from './types'
 import { emptyVault } from './types'
 import { deleteFile, eraseVault, getFile, loadVault, saveVault } from './vault'
+import { canStream, streamUrl } from './stream'
 import * as att from './attachments'
 
 const PREKEY_TARGET = 100 // §13.1 target pool
@@ -1022,6 +1023,23 @@ export async function attachmentUrl(a: AttachmentRef): Promise<string | undefine
   const url = URL.createObjectURL(blob)
   urls.set(fid, url)
   return url
+}
+
+/** A URL a <video> can stream from (§14.8): chunks are decrypted and
+ * authenticated as the player asks for them, so playback starts at once and
+ * a large file is never held in memory. Undefined when streaming is
+ * unavailable, in which case the caller downloads the whole file. */
+export async function attachmentStreamUrl(a: AttachmentRef): Promise<string | undefined> {
+  const m = a.manifest
+  // Our own files are fully stored before they upload; only preparing is incomplete.
+  if (!m.file_id || !canStream() || a.status === 'preparing') return undefined
+  const id = await identity()
+  return streamUrl(m.file_id, {
+    size: m.size,
+    type: m.media_type || 'application/octet-stream',
+    chunks: m.chunk_count,
+    chunk: (i) => att.fetchChunk(id, app.vault.relays, a, i),
+  })
 }
 
 export async function fetchAttachment(convId: string, messageId: string) {
