@@ -1361,6 +1361,11 @@ export const callSupport = {
     conv.messages.push({ id: `event-${crypto.randomUUID()}`, from: 'event', text, at, state: 'received' })
     conv.updatedAt = Math.max(conv.updatedAt, at)
   },
+  /** Appends a call record to a group conversation. */
+  groupEvent(groupId: string, text: string, at = now()) {
+    const g = app.vault.groups[groupId]
+    if (g) groupEvent(g, text, at)
+  },
   consumePrekey(relay: Relay, ski: string | null) {
     if (relay.account && ski) relay.account.prekeys = relay.account.prekeys.filter((p) => p.ski !== ski)
   },

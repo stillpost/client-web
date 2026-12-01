@@ -10,6 +10,7 @@
   import AttachmentView from './AttachmentView.svelte'
   import { renderMarkdown, onMarkdownClick } from './markdown'
   import GroupMark from './GroupMark.svelte'
+  import { calls, startGroupCall, GROUP_CALL_MAX } from './calls.svelte'
   import { dayLabel, formatTime } from './time'
 
   let { conv, onBack }: { conv: Conversation; onBack: () => void } = $props()
@@ -46,6 +47,17 @@
 
   async function sendFiles(files: File[], caption: string) {
     for (const [i, f] of files.entries()) await sendFile(conv.id, f, { caption: i === 0 ? caption : '' })
+  }
+
+  let callError = $state('')
+  const tooBig = $derived(!!group && group.state.members.length > GROUP_CALL_MAX)
+  async function call(video: boolean) {
+    callError = ''
+    try {
+      await startGroupCall(conv.groupId!, video)
+    } catch (e) {
+      callError = e instanceof Error ? e.message : String(e)
+    }
   }
 
   function openMembers() {
@@ -94,8 +106,21 @@
           <span class="sub">{group.state.members.length} members{group.removed ? ' · you were removed' : ''}</span>
         </span>
       </button>
+      {#if !group.removed}
+        {@const why = tooBig ? `Group calls are limited to ${GROUP_CALL_MAX} people` : ''}
+        <button class="icon-btn" onclick={() => call(false)} disabled={!!calls.current || tooBig} aria-label="Group voice call" title={why || 'Group voice call'}>
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6.6 3.5l2.6 3.3-1.6 2.1a12 12 0 006.5 6.5l2.1-1.6 3.3 2.6-1.5 3.1C10.6 19.7 4.3 13.4 3.5 6.1z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /></svg>
+        </button>
+        <button class="icon-btn" onclick={() => call(true)} disabled={!!calls.current || tooBig} aria-label="Group video call" title={why || 'Group video call'}>
+          <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><rect x="3" y="6.5" width="12.5" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.6" /><path d="M16.5 10.5l4.5-3v9l-4.5-3z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /></svg>
+        </button>
+      {/if}
       <button class="trust" onclick={openMembers}>Members</button>
     </header>
+
+    {#if callError}
+      <p class="banner" role="alert">{callError}</p>
+    {/if}
 
     {#if cannotReach.length && !group.removed}
       <p class="banner" role="status">
@@ -236,6 +261,26 @@
     gap: 0.8rem;
     padding: 0.8rem 1.25rem;
     border-bottom: 1px solid var(--rule);
+  }
+  .icon-btn {
+    flex: none;
+    width: 2.4rem;
+    height: 2.4rem;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    border: none;
+    background: none;
+    color: var(--graphite);
+    cursor: pointer;
+  }
+  .icon-btn:hover:not(:disabled) {
+    color: var(--ink);
+    background: var(--fog);
+  }
+  .icon-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
   }
   .back {
     display: none;
