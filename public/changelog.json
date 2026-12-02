@@ -1,0 +1,25 @@
+{
+  "version": "0.2.0",
+  "entries": [
+    {
+      "version": "0.2.0",
+      "date": "2026-12-02",
+      "items": [
+        "Pair another device with a code or QR code. Your account keys move device to device, sealed; the relay only passes them along.",
+        "A newly paired device can pull the letters your other devices already have, so its history isn't empty.",
+        "Read a letter on one device and your other devices mark it read.",
+        "Publish your profile once and every device of yours shows it. Contacts pick up profile changes without writing to you.",
+        "Install Stillpost on your home screen. It opens without a network and asks before it updates itself.",
+        "Turn on notifications per relay. A ping says only that mail is waiting — never who wrote or what.",
+        "Incoming calls ring in a background tab and raise a notification. Switch between front and back cameras mid-call, and portrait video is letterboxed instead of cropped."
+      ]
+    },
+    {
+      "version": "0.1.0",
+      "date": "2026-12-01",
+      "items": [
+        "First release: end-to-end encrypted letters, attachments and voice notes, groups, and calls with screen sharing."
+      ]
+    }
+  ]
+}

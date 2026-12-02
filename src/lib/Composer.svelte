@@ -158,7 +158,19 @@
 
 <style>
   .wrap {
-    border-top: 1px solid var(--rule);
+    position: relative;
+    /* The airmail stripe: the one loud thing in the app. It marks the flap
+     * of the envelope being written on. */
+    border-top: none;
+  }
+  .wrap::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 5px;
+    background: var(--airmail);
   }
   .drop {
     position: fixed;
