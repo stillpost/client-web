@@ -529,6 +529,12 @@
     overflow-y: auto;
     padding: 1rem clamp(1rem, 4vw, 3rem) 1.5rem;
     min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  /* Letters pile on the counter's near edge, not the far one. */
+  .scroll > :first-child {
+    margin-top: auto;
   }
   .intro {
     max-width: 26rem;
@@ -594,7 +600,7 @@
   }
   .bubble {
     position: relative;
-    padding: 0.55rem 0.9rem 1.25rem;
+    padding: 0.55rem 0.9rem 0.45rem;
     border-radius: 16px;
     overflow-wrap: anywhere;
     line-height: 1.45;
@@ -607,13 +613,15 @@
     margin-bottom: 0;
   }
   .time {
-    position: absolute;
-    right: 0.7rem;
-    bottom: 0.4rem;
-    display: inline-flex;
+    /* In flow, right-aligned: the bubble can never shrink below the clock,
+     * so a short letter can't wrap it or lay it over the text. */
+    display: flex;
+    justify-content: flex-end;
     align-items: center;
     gap: 0.25rem;
+    margin-top: 0.1rem;
     font-size: var(--t-xs);
+    white-space: nowrap; /* a short letter must not squeeze the clock */
     opacity: 0.72;
   }
   .them .time {

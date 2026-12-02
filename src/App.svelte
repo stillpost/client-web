@@ -23,15 +23,23 @@
     if (app.ready && !decided) {
       decided = true
       onboarded = hasAccount
-      // An updated install shows its changelog once.
+      // An updated install shows its changelog once — but never on a first
+      // run, when there is nothing "new" relative to anything.
       try {
-        if (localStorage.getItem('sp-whatsnew') !== APP_VERSION) showWhatsNew = true
+        const seen = localStorage.getItem('sp-whatsnew')
+        if (seen && seen !== APP_VERSION) showWhatsNew = true
       } catch {
         /* storage unavailable: skip the nicety */
       }
     }
   })
   let showWhatsNew = $state(false)
+  let dlg = $state<HTMLDialogElement>()
+  $effect(() => {
+    // showModal puts the panel in the top layer; the bare `open` attribute
+    // leaves it inline, where it lands on top of the composer.
+    if (showWhatsNew && dlg && !dlg.open) dlg.showModal()
+  })
   function seenWhatsNew() {
     try {
       localStorage.setItem('sp-whatsnew', APP_VERSION)
@@ -75,7 +83,7 @@
 
 <UpdatePrompt />
 {#if showWhatsNew}
-  <dialog open>
+  <dialog bind:this={dlg}>
     <div class="dialog-body">
       <WhatsNew onDone={seenWhatsNew} />
     </div>

@@ -1,6 +1,16 @@
 {
-  "version": "0.2.0",
+  "version": "0.2.1",
   "entries": [
+    {
+      "version": "0.2.1",
+      "date": "2026-12-03",
+      "items": [
+        "Short letters no longer squeeze their clock into a column or lay it over the text.",
+        "Letters sit at the near edge of the pane instead of drifting to the top.",
+        "The What's new panel opens as a proper dialog instead of landing on the composer.",
+        "Update now actually updates: a reload brings the new build, no service-worker gymnastics."
+      ]
+    },
     {
       "version": "0.2.0",
       "date": "2026-12-02",

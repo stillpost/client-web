@@ -1,14 +1,20 @@
 <script lang="ts">
-  // Update prompt for the installed app: a downloaded service worker waits
-  // until the user says so. Three ways out — apply now, later, or read what
-  // changed first.
+  // Update prompt: a newer release is out there; the running session can
+  // keep going or reload into it. Three ways out — apply now, later, or read
+  // what changed first.
   import { update, applyUpdate, dismissUpdate } from './update.svelte'
   import WhatsNew from './WhatsNew.svelte'
 
   let whatsNew = $state(false)
+  let dlg = $state<HTMLDialogElement>()
+  $effect(() => {
+    // showModal puts the panel in the top layer; the bare `open` attribute
+    // leaves it inline, where it lands on top of the composer.
+    if (whatsNew && dlg && !dlg.open) dlg.showModal()
+  })
 
   function later() {
-    // The downloaded worker stays put and takes over on the next launch.
+    // The prompt returns on the next launch or tab return.
     dismissUpdate()
   }
 </script>
@@ -37,7 +43,7 @@
 {/if}
 
 {#if whatsNew}
-  <dialog open ontoggle={(e: Event) => { if (!(e.currentTarget as HTMLDialogElement).open) whatsNew = false }}>
+  <dialog bind:this={dlg}>
     <div class="dialog-body">
       <WhatsNew onDone={() => (whatsNew = false)} />
     </div>

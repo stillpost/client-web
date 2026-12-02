@@ -1,67 +1,51 @@
-// Update plumbing for the installed app (§19 PWA). A new service worker
-// installs in the background while the old one keeps serving; when it is
-// ready the app asks the user, and only a click applies it. Nothing
-// reloads behind anyone's back.
+// Update plumbing (§19 PWA). The service worker serves navigations from the
+// network first, so every launch and every reload already picks up the newest
+// build — there is no waiting worker to swap in. What the page can't see on
+// its own is that a newer release exists while it keeps running: the
+// changelog says so, fetched fresh on each launch, each return to the tab,
+// and hourly. Applying the update is just a reload; nothing happens behind
+// anyone's back.
 import { APP_VERSION } from './version'
 
 export const update = $state({
-  /** A downloaded update is waiting for a click. */
+  /** A newer release exists than the one running. */
   pending: false,
-  /** The version that is waiting, from the freshest changelog. */
+  /** The version that is out there, from the freshest changelog. */
   version: null as string | null,
   /** What changed, for the prompt. */
   items: [] as string[],
 })
 
-let waiting: ServiceWorker | null = null
-
-async function describePending() {
+async function check() {
   try {
     const res = await fetch(`/changelog.json?t=${Date.now()}`, { cache: 'no-store' })
     const data = await res.json()
-    update.version = data.version ?? APP_VERSION
-    const entry = (data.entries ?? []).find((e: { version: string }) => e.version === update.version)
+    const version = data.version ?? APP_VERSION
+    if (version === APP_VERSION) return
+    update.version = version
+    const entry = (data.entries ?? []).find((e: { version: string }) => e.version === version)
     update.items = entry?.items?.slice(0, 3) ?? []
+    update.pending = true
   } catch {
-    update.version = APP_VERSION
-    update.items = []
+    /* offline: the running build is the newest one anyone can reach */
   }
 }
 
-/** Registers the service worker and watches for a new version. */
+/** Registers the service worker and watches the changelog for a new release. */
 export function watchUpdates() {
-  if (!('serviceWorker' in navigator)) return
-  navigator.serviceWorker
-    .register('/sw.js', { scope: '/' })
-    .then((reg) => {
-      reg.addEventListener('updatefound', () => {
-        const installing = reg.installing
-        installing?.addEventListener('statechange', () => {
-          // An update matters only when an old worker already controls the
-          // page; on first install there is nothing to update from.
-          if (installing.state === 'installed' && navigator.serviceWorker.controller) {
-            waiting = installing
-            void describePending()
-            update.pending = true
-          }
-        })
-      })
-      // Look for updates on each launch, each return to the tab, and hourly.
-      setInterval(() => reg.update().catch(() => {}), 3_600_000)
-      document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) reg.update().catch(() => {})
-      })
-      reg.update().catch(() => {})
-    })
-    .catch(() => {})
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {})
+  }
+  void check()
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) void check()
+  })
+  setInterval(() => void check(), 3_600_000)
 }
 
-/** Swaps in the waiting worker and reloads once it controls the page. */
+/** A reload is the whole update: the next navigation comes from the network. */
 export function applyUpdate() {
-  const w = waiting
-  if (!w) return
-  navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true })
-  w.postMessage({ type: 'SKIP_WAITING' })
+  location.reload()
 }
 
 export function dismissUpdate() {
