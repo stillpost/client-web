@@ -1,10 +1,11 @@
 <script lang="ts">
   import { tick } from 'svelte'
   import { app, relayById, contactName, strangerName, profileOf, lookalikeOf, send, retry, markRead, markVerified, unverify, safetyCode, setNickname, sendFile } from './app.svelte'
-  import type { Conversation } from './types'
+  import type { Conversation, Message } from './types'
   import Postmark from './Postmark.svelte'
   import Avatar from './Avatar.svelte'
   import Composer from './Composer.svelte'
+  import ContextMenu from './ContextMenu.svelte'
   import { calls, startCall } from './calls.svelte'
   import AttachmentView from './AttachmentView.svelte'
   import { renderMarkdown, onMarkdownClick } from './markdown'
@@ -17,6 +18,12 @@
   let code = $state('')
   let contactDialog = $state<HTMLDialogElement>()
   let nameDraft = $state('')
+  // The payload outlives the open flag: a Svelte 5 {#if} branch can
+  // re-evaluate its props as it tears down, and a nulled payload would
+  // crash there.
+  let menu = $state<{ x: number; y: number; id: string } | null>(null)
+  let menuOpen = $state(false)
+  let reply = $state<Message | null>(null)
 
   const contact = $derived(app.vault.contacts[conv.contactId])
   const relay = $derived(relayById(conv.relayId))
@@ -164,7 +171,10 @@
           {#if m.from === 'event'}
             <li class="event"><span>{m.text} · {formatTime(m.at)}</span></li>
           {:else}
-            <li class="msg {m.from}" class:pending={m.state === 'sending'} class:first={it.first} class:last={it.last}>
+            <li class="msg {m.from}" class:pending={m.state === 'sending'} class:first={it.first} class:last={it.last}
+              id="m-{m.id}"
+              oncontextmenu={(e) => { e.preventDefault(); menu = { x: e.clientX, y: e.clientY, id: m.id }; menuOpen = true }}
+            >
               {#if m.from === 'them'}
                 <span class="ava" aria-hidden="true">
                   {#if it.last}<Avatar id={conv.contactId} url={profile?.avatarUrl} size={26} />{/if}
@@ -172,6 +182,13 @@
               {/if}
               <div class="stack">
                 {#if m.attachment}<AttachmentView a={m.attachment} convId={conv.id} msgId={m.id} mine={m.from === 'me'} />{/if}
+                {#if m.replyTo}
+                  {@const quoted = conv.messages.find((x) => x.id === m.replyTo)}
+                  <button class="quote" type="button" onclick={() => document.getElementById(`m-${m.replyTo}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })}>
+                    <span class="q-name">{quoted ? (quoted.from === 'me' ? 'You' : contactName(contact, conv.relayId)) : 'Earlier letter'}</span>
+                    <span class="q-text">{quoted ? (quoted.text || '(attachment)') : 'No longer on this device'}</span>
+                  </button>
+                {/if}
                 {#if m.text || !m.attachment}
                   <div class="bubble md">
                     {@html renderMarkdown(m.text)}
@@ -214,8 +231,22 @@
       </ol>
     {/each}
   </div>
-  <Composer placeholder="Write a letter" onText={(t) => send(conv.id, t)} onFiles={sendFiles} onVoice={(b) => sendFile(conv.id, b, { name: 'Voice note', voice: true })} />
+  <Composer placeholder="Write a letter" reply={reply ? { name: reply.from === 'me' ? 'You' : contactName(contact, conv.relayId), text: reply.text } : null} onCancelReply={() => (reply = null)} onText={(t) => { void send(conv.id, t, reply?.id); reply = null }} onFiles={sendFiles} onVoice={(b) => sendFile(conv.id, b, { name: 'Voice note', voice: true })} />
 </div>
+
+{#if menuOpen && menu}
+  {@const m = menu as { x: number; y: number; id: string }}
+  {@const target = conv.messages.find((x) => x.id === m.id)}
+  <ContextMenu
+    x={m.x}
+    y={m.y}
+    items={[
+      { label: 'Reply', run: () => { if (target) reply = target } },
+      { label: 'Copy text', run: () => void navigator.clipboard.writeText(target?.text ?? '') },
+    ]}
+    onClose={() => (menuOpen = false)}
+  />
+{/if}
 
 <dialog bind:this={contactDialog}>
   {#if contact}
@@ -597,6 +628,39 @@
     gap: 0.15rem;
     min-width: 0;
     max-width: 100%;
+  }
+  /* The quoted letter a reply carries. */
+  .quote {
+    display: grid;
+    gap: 0.1rem;
+    padding: 0.3rem 0.6rem;
+    border-left: 3px solid var(--patina);
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--fog) 60%, transparent);
+    text-align: left;
+    cursor: pointer;
+  }
+  .me .quote {
+    border-left-color: color-mix(in srgb, var(--on-ink) 55%, transparent);
+    background: color-mix(in srgb, var(--on-ink) 12%, transparent);
+  }
+  .q-name {
+    font-size: var(--t-xs);
+    font-weight: 650;
+    color: var(--patina);
+  }
+  .me .q-name {
+    color: inherit;
+    opacity: 0.85;
+  }
+  .q-text {
+    font-size: var(--t-xs);
+    opacity: 0.8;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
   }
   .bubble {
     position: relative;

@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { app, relayById, addressOf, contactName, strangerName, profileOf, memberName, startConversation, createGroup, markRead, eraseEverything, removeRelay, pushState, pushEnable, pushDisable, type PushState } from './app.svelte'
+  import { app, relayById, addressOf, contactName, strangerName, profileOf, memberName, startConversation, createGroup, markRead, eraseEverything, removeRelay, pushState, pushEnable, pushDisable, deleteConversation, type PushState } from './app.svelte'
+  import ContextMenu from './ContextMenu.svelte'
+  import { APP_VERSION } from './version'
   import Postmark from './Postmark.svelte'
   import Avatar from './Avatar.svelte'
   import ProfileEditor from './ProfileEditor.svelte'
@@ -18,6 +20,8 @@
   let profileDialog = $state<HTMLDialogElement>()
   let profileKey = $state(0)
   let groupDialog = $state<HTMLDialogElement>()
+  let convMenu = $state<{ x: number; y: number; id: string } | null>(null)
+  let convMenuOpen = $state(false)
   let gName = $state('')
   let gInput = $state('')
   let gMembers = $state<string[]>([])
@@ -243,6 +247,7 @@
                     app.selectedConversation = c.id
                     markRead(c.id)
                   }}
+                  oncontextmenu={(e) => { e.preventDefault(); convMenu = { x: e.clientX, y: e.clientY, id: c.id }; convMenuOpen = true }}
                 >
                   {#if c.groupId && app.vault.groups[c.groupId]}
                     <GroupMark group={app.vault.groups[c.groupId]} size={40} />
@@ -342,6 +347,7 @@
         </div>
         <dl class="facts">
           <div><dt>One-time keys ready</dt><dd class="tabular">{relay.account.prekeys.length}</dd></div>
+          <div><dt>Running</dt><dd class="tabular">{APP_VERSION}</dd></div>
           <div><dt>Last checked</dt><dd>{relay.lastSync ? formatWhen(relay.lastSync, true) : 'Not yet'}</dd></div>
           {#if relay.rejected}<div><dt>Discarded letters</dt><dd class="tabular warn">{relay.rejected} failed verification</dd></div>{/if}
         </dl>
@@ -416,6 +422,24 @@
     {/key}
   </div>
 </dialog>
+
+{#if convMenuOpen && convMenu}
+  {@const cm = convMenu as { x: number; y: number; id: string }}
+  {@const conv = app.vault.conversations[cm.id]}
+  <ContextMenu
+    x={cm.x}
+    y={cm.y}
+    items={conv && !conv.groupId
+      ? [
+          { label: 'Open', run: () => (app.selectedConversation = conv.id) },
+          ...(conv.unread ? [{ label: 'Mark as read', run: () => markRead(conv.id) }] : []),
+          { sep: true },
+          { label: 'Delete conversation', danger: true, run: () => void deleteConversation(conv.id) },
+        ]
+      : [{ label: 'Open', run: () => (app.selectedConversation = conv.id) }]}
+    onClose={() => (convMenuOpen = false)}
+  />
+{/if}
 
 <style>
   .write-row {

@@ -73,8 +73,9 @@ export function strangerName(accountId: string): string {
 }
 
 /** Local nickname, else the published name (§31.7: nickname overrides),
- * else the address. */
+ * else the address. Your own note-to-self conversation is just "You". */
 export function contactName(c: Contact, relayId?: string): string {
+  if (c.self) return 'You'
   if (c.nickname) return c.nickname
   const published = profileOf(c, relayId)?.text.name
   if (published) return published
@@ -652,9 +653,32 @@ export async function startConversation(address: string): Promise<string> {
   const clean = address.trim()
   const relay = relayForAddress(clean)
   const user = clean.slice(0, clean.lastIndexOf('@'))
-  if (user === relay.account!.username) throw new RelayError('SELF', 'That’s your own address.')
+  const me = app.vault.identity!
+  if (user.toLowerCase() === relay.account!.username.toLowerCase() || clean.toLowerCase() === `${relay.account!.username.toLowerCase()}@${relay.host.toLowerCase()}`) {
+    // Note-to-self: your own account, sealed with your own keys. Nothing to
+    // verify — the contact is you, so it is verified by definition.
+    const contact = upsertContact(relay, me.account_id, me.root_spki, relay.account!.username)
+    contact.self = true
+    contact.verifiedAt ??= now()
+    const conv = conversationFor(relay.id, me.account_id)
+    app.selectedRelay = relay.id
+    app.selectedConversation = conv.id
+    await persist()
+    return conv.id
+  }
   const b = await lookup(relay, clean)
-  if (b.account_id === app.vault.identity?.account_id) throw new RelayError('SELF', 'That’s your own account.')
+  if (b.account_id === me.account_id) {
+    // The directory says this address is you even though the username
+    // differs — still you.
+    const contact = upsertContact(relay, me.account_id, me.root_spki, user)
+    contact.self = true
+    contact.verifiedAt ??= now()
+    const conv = conversationFor(relay.id, me.account_id)
+    app.selectedRelay = relay.id
+    app.selectedConversation = conv.id
+    await persist()
+    return conv.id
+  }
   const contact = upsertContact(relay, b.account_id, b.root_spki, user)
   await ingestProfile(relay, contact, b.profile)
   const conv = conversationFor(relay.id, b.account_id)
@@ -662,6 +686,16 @@ export async function startConversation(address: string): Promise<string> {
   app.selectedConversation = conv.id
   await persist()
   return conv.id
+}
+
+/** Removes one conversation locally. The contact and any letters still on
+ * the relay stay; this only clears this device's view. */
+export async function deleteConversation(convId: string) {
+  const conv = app.vault.conversations[convId]
+  if (!conv) return
+  delete app.vault.conversations[convId]
+  if (app.selectedConversation === convId) app.selectedConversation = null
+  await persist()
 }
 
 export async function setNickname(contactId: string, nickname: string) {
@@ -705,14 +739,14 @@ export function markRead(convId: string) {
 // Sending
 // ---------------------------------------------------------------------------
 
-export async function send(convId: string, text: string) {
+export async function send(convId: string, text: string, replyTo?: string) {
   const conv = app.vault.conversations[convId]
   const relay = relayById(conv?.relayId ?? null)
   const contact = conv && app.vault.contacts[conv.contactId]
   if (!conv || !relay?.account || !contact) return
   const body = text.trim()
   if (!body) return
-  const msg: Message = { id: `local-${crypto.randomUUID()}`, from: 'me', text: body, at: now(), state: 'sending' }
+  const msg: Message = { id: `local-${crypto.randomUUID()}`, from: 'me', text: body, at: now(), state: 'sending', replyTo }
   conv.messages.push(msg)
   conv.updatedAt = msg.at
   const m = conv.messages[conv.messages.length - 1]
@@ -742,11 +776,15 @@ async function deliver(relay: Relay, contact: Contact, m: Message) {
       throw new RelayError('UNTRUSTED_CONTACT', 'This address now belongs to a different account. Nothing was sent.')
     }
     void ingestProfile(relay, contact, b.profile)
-    const ready = b.devices.filter((d) => d.prekey_spki)
+    // The sender's own device already holds the letter; sealing to it would
+    // only burn a prekey and queue a duplicate.
+    const ready = b.devices.filter((d) => d.prekey_spki && d.device_id !== id.device_id)
     if (ready.length === 0) throw new RelayError('PREKEYS_EXHAUSTED', 'The recipient has no fresh keys right now. Nothing was sent; try again after they come online.')
     if (m.attachment) await uploadFor(id, relay, m.attachment)
+    // One letter, one ID: every per-device seal reuses it, so all copies —
+    // direct and mirrored — dedupe against each other.
+    if (m.id.startsWith('local-')) m.id = await core<string>('new_message_id', {})
     const envelopes: string[] = []
-    let firstId = ''
     for (const d of ready) {
       const to = { account_id: b.account_id, device_id: d.device_id, prekey_spki: d.prekey_spki, server_id: relay.id }
       const sealed = m.attachment
@@ -758,21 +796,22 @@ async function deliver(relay: Relay, contact: Contact, m: Message) {
             caption: m.text,
             now: now(),
             ttl: MESSAGE_TTL,
+            message_id: m.id,
           })
         : await core<{ envelope: string; message_id: string }>('seal_text', {
         identity: id,
         to,
         text: m.text,
+        reply_to: m.replyTo,
         now: now(),
         ttl: MESSAGE_TTL,
+        message_id: m.id,
       })
       envelopes.push(sealed.envelope)
-      firstId ||= sealed.message_id
     }
     const res = await control<{ results: { status_name: string }[] }>(id, relay.info, relay.url, Op.send, { envelopes })
     const failed = res.results.filter((r) => r.status_name !== 'OK')
     if (failed.length === res.results.length) throw new RelayError(failed[0].status_name, `The relay refused the letter (${failed[0].status_name}).`)
-    m.id = firstId
     m.state = 'sent'
     m.detail = undefined
     m.nextTry = undefined
@@ -1081,6 +1120,7 @@ interface Opened {
   attachment: Record<string, any> | null
   created_at: number
   prekey_ski: string
+  reply_to: string | null
 }
 
 /** Group state from a member (content type 64). */
@@ -1422,6 +1462,30 @@ async function handleItems(relay: Relay, id: Identity, items: FetchItem[]) {
         acks.push(msg.message_id)
         continue
       }
+      if (msg.sender_account_id === myAccount() && (msg.content_type === 1 || msg.content_type === 2)) {
+        // A letter from your own account: a note-to-self arriving on this
+        // device. Your own writing, never a contact's (§12.4).
+        const selfContact = app.vault.contacts[myAccount()] ?? upsertContact(relay, myAccount(), app.vault.identity!.root_spki, relay.account!.username)
+        selfContact.self = true
+        const conv = conversationFor(relay.id, myAccount())
+        if (!conv.messages.some((m) => m.id === msg.message_id)) {
+          const stored: Message = {
+            id: msg.message_id,
+            from: 'me',
+            text: msg.text ?? '',
+            at: msg.created_at,
+            state: 'sent',
+            replyTo: msg.reply_to ?? undefined,
+            attachment: msg.content_type === 2 && msg.attachment ? remoteAttachment(msg.attachment) : undefined,
+          }
+          conv.messages.push(stored)
+          conv.messages.sort((a, b) => a.at - b.at)
+          if (stored.attachment) autoFetch(conv.id, stored.id)
+          conv.updatedAt = Math.max(conv.updatedAt, stored.at)
+        }
+        acks.push(msg.message_id)
+        continue
+      }
       const contact = upsertContact(relay, msg.sender_account_id, item.sender_root_spki, item.sender_username)
       await ingestProfile(relay, contact, item.sender_profile)
       if (msg.content_type === CT_GROUP_STATE || msg.content_type === CT_SENDER_KEY) {
@@ -1441,10 +1505,11 @@ async function handleItems(relay: Relay, id: Identity, items: FetchItem[]) {
         mirrorMessage(relay, contact.accountId, stored, { root: item.sender_root_spki, username: item.sender_username })
       }
       acks.push(msg.message_id)
-    } catch {
+    } catch (e) {
       // Failed verification: discard and count. The relay holds nothing
       // we can trust, and retaining it would only replay the failure.
       relay.rejected++
+      console.warn('[stillpost] discarded a letter:', String(e).slice(0, 200))
       try {
         const parsed = await rejectedId(item.envelope)
         if (parsed) acks.push(parsed)
@@ -1484,17 +1549,15 @@ interface MirrorPayload {
   since?: number // sync-req: send everything after this
 }
 
-const siblingCache = new Map<string, { at: number; devices: Bundle['devices'] }>()
 const backfillDone = new Set<string>()
 
 /** This account's other devices on this relay, each with a fresh prekey. */
 async function siblings(relay: Relay, id: Identity): Promise<Bundle['devices']> {
-  const hit = siblingCache.get(relay.id)
-  if (hit && now() - hit.at < 15) return hit.devices
+  // No caching: a cached one-time prekey may already have been consumed by
+  // an earlier letter, and a letter sealed to a spent prekey can never be
+  // opened. Every mirror reserves fresh keys.
   const b = await lookup(relay, addressOf(relay))
-  const devs = b.devices.filter((d) => d.device_id !== id.device_id && d.prekey_spki)
-  siblingCache.set(relay.id, { at: now(), devices: devs })
-  return devs
+  return b.devices.filter((d) => d.device_id !== id.device_id && d.prekey_spki)
 }
 
 /** Shares a state change with the account's other devices. Best effort: a
@@ -1534,6 +1597,7 @@ function mirrorable(m: Message): Partial<Message> {
     text: m.text,
     at: m.at,
     state: 'received',
+    replyTo: m.replyTo,
     attachment: m.attachment
       ? { manifest: m.attachment.manifest, locations: m.attachment.locations, kind: m.attachment.kind, status: 'remote' }
       : undefined,
@@ -1567,6 +1631,7 @@ async function applyMirror(relay: Relay, msg: Opened) {
       at: item.message.at ?? now(),
       state: 'received',
       attachment: item.message.attachment,
+      replyTo: item.message.replyTo,
     }
     conv.messages.push(m)
     conv.messages.sort((a, b) => a.at - b.at)
@@ -1591,7 +1656,6 @@ async function applyMirror(relay: Relay, msg: Opened) {
 /** Answers a sibling's sync request with this device's letters since the
  * given point, oldest first, in bounded batches. */
 async function serveSyncReq(relay: Relay, since: number) {
-  siblingCache.delete(relay.id)
   const items: MirrorPayload['items'] = []
   for (const conv of Object.values(app.vault.conversations)) {
     if (conv.relayId !== relay.id) continue
@@ -1698,9 +1762,9 @@ async function receiveCallSignal(relay: Relay, item: FetchItem) {
 
 /** Builds the stored message for a received 1:1 letter (§12, §14). */
 async function incomingMessage(_relay: Relay, msg: Opened): Promise<Message> {
-  if (msg.content_type === 1) return { id: msg.message_id, from: 'them', text: msg.text ?? '', at: msg.created_at, state: 'received' }
+  if (msg.content_type === 1) return { id: msg.message_id, from: 'them', text: msg.text ?? '', at: msg.created_at, state: 'received', replyTo: msg.reply_to ?? undefined }
   if (msg.content_type === 2 && msg.attachment) {
-    return { id: msg.message_id, from: 'them', text: msg.text ?? '', at: msg.created_at, state: 'received', attachment: remoteAttachment(msg.attachment) }
+    return { id: msg.message_id, from: 'them', text: msg.text ?? '', at: msg.created_at, state: 'received', attachment: remoteAttachment(msg.attachment), replyTo: msg.reply_to ?? undefined }
   }
   // Unknown content types are shown as such, never guessed at (§30.3).
   return {
