@@ -57,10 +57,6 @@ self.addEventListener('notificationclick', (event) => {
   )
 })
 
-self.addEventListener('message', (e) => {
-  if (e.data?.type === 'SKIP_WAITING') self.skipWaiting()
-})
-
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url)
   if (url.origin !== self.location.origin) return
@@ -92,6 +88,17 @@ async function navigate(event) {
     const res = await fetch(event.request)
     const cache = await caches.open(SHELL)
     cache.put('/', res.clone())
+    // The shell moved on; drop cached main chunks the new page no longer
+    // names. Workers, the wasm and fonts stay — the page loads those by
+    // their own hashed names, not through the HTML.
+    try {
+      const html = await res.clone().text()
+      const keep = new Set([...html.matchAll(/assets\/index-[\w.-]+\.(?:js|css)/g)].map((m) => new URL('/' + m[0], self.location.origin).href))
+      for (const req of await cache.keys()) {
+        const path = new URL(req.url).pathname
+        if (/^\/assets\/index-[\w-]+\.(?:js|css)$/.test(path) && !keep.has(req.url)) await cache.delete(req)
+      }
+    } catch {}
     return res
   } catch {
     return (await caches.match('/')) ?? (await caches.match(event.request)) ?? new Response('Offline', { status: 503 })
