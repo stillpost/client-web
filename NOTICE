@@ -1,0 +1,12 @@
+Stillpost
+Copyright 2026 The Stillpost authors
+
+This repository holds the Stillpost browser client. It is licensed under
+the Apache License 2.0 (see LICENSE): other clients and independent
+implementations of SPT/1 may use it freely, with the Apache patent grant.
+
+The relay implementation is licensed separately under AGPLv3; see
+github.com/stillpost/relay.
+
+Third-party software keeps its own licences. Direct dependencies are MIT,
+BSD, ISC or Apache-2.0 (for example markdown-it, highlight.js).
