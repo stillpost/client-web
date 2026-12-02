@@ -1,0 +1,856 @@
+<script lang="ts">
+  import { app, relayById, addressOf, contactName, strangerName, profileOf, memberName, startConversation, createGroup, markRead, eraseEverything, removeRelay, pushState, pushEnable, pushDisable, deleteConversation, type PushState } from './app.svelte'
+  import ContextMenu from './ContextMenu.svelte'
+  import { APP_VERSION } from './version'
+  import Postmark from './Postmark.svelte'
+  import Avatar from './Avatar.svelte'
+  import ProfileEditor from './ProfileEditor.svelte'
+  import Fingerprint from './Fingerprint.svelte'
+  import RelaySetup from './RelaySetup.svelte'
+  import AddDevice from './AddDevice.svelte'
+  import ConversationView from './ConversationView.svelte'
+  import GroupView from './GroupView.svelte'
+  import GroupMark from './GroupMark.svelte'
+  import CallScreen from './CallScreen.svelte'
+  import { plainPreview } from './markdown'
+  import { formatWhen } from './time'
+
+  let addDialog = $state<HTMLDialogElement>()
+  let relayDialog = $state<HTMLDialogElement>()
+  let profileDialog = $state<HTMLDialogElement>()
+  let profileKey = $state(0)
+  let groupDialog = $state<HTMLDialogElement>()
+  let convMenu = $state<{ x: number; y: number; id: string } | null>(null)
+  let convMenuOpen = $state(false)
+  let gName = $state('')
+  let gInput = $state('')
+  let gMembers = $state<string[]>([])
+  let gError = $state('')
+  let gBusy = $state(false)
+  let setupKey = $state(0)
+  let setupResume = $state<string | null>(null)
+  let pairDialog = $state<HTMLDialogElement>()
+  let pairKey = $state(0)
+  let to = $state('')
+  let toError = $state('')
+  let toBusy = $state(false)
+  let copied = $state(false)
+  let confirmErase = $state(false)
+  let push = $state<PushState>('unsupported')
+  let pushBusy = $state(false)
+  let pushError = $state('')
+
+  const relay = $derived(relayById(app.selectedRelay))
+  const conversations = $derived(
+    Object.values(app.vault.conversations)
+      .filter((c) => c.relayId === app.selectedRelay)
+      .sort((a, b) => b.updatedAt - a.updatedAt),
+  )
+  const open = $derived(app.selectedConversation ? app.vault.conversations[app.selectedConversation] : null)
+  const unreadByRelay = $derived.by(() => {
+    const m: Record<string, number> = {}
+    for (const c of Object.values(app.vault.conversations)) m[c.relayId] = (m[c.relayId] ?? 0) + c.unread
+    return m
+  })
+
+  function openAdd(resume: string | null = null) {
+    setupResume = resume
+    setupKey++
+    addDialog?.showModal()
+  }
+
+  function openNewGroup() {
+    gName = ''
+    gInput = ''
+    gMembers = []
+    gError = ''
+    groupDialog?.showModal()
+  }
+
+  function addMemberChip(e?: Event) {
+    e?.preventDefault()
+    const v = gInput.trim().replace(/,$/, '')
+    if (!v) return
+    const full = v.includes('@') || !relay ? v : `${v}@${relay.host}`
+    if (!gMembers.includes(full)) gMembers = [...gMembers, full]
+    gInput = ''
+  }
+
+  async function makeGroup(e: SubmitEvent) {
+    e.preventDefault()
+    if (!relay) return
+    if (gInput.trim()) addMemberChip()
+    gBusy = true
+    gError = ''
+    try {
+      await createGroup(relay.id, gName, gMembers)
+      groupDialog?.close()
+    } catch (err) {
+      gError = err instanceof Error ? err.message : String(err)
+    } finally {
+      gBusy = false
+    }
+  }
+
+  function editProfile() {
+    relayDialog?.close()
+    profileKey++
+    profileDialog?.showModal()
+  }
+
+  async function refreshPush() {
+    push = relay ? await pushState(relay.id) : 'unsupported'
+    pushError = ''
+  }
+
+  function openRelayDetails() {
+    void refreshPush()
+    relayDialog?.showModal()
+  }
+
+  async function togglePush() {
+    if (!relay || pushBusy) return
+    pushBusy = true
+    pushError = ''
+    try {
+      if (push === 'on') await pushDisable(relay.id)
+      else await pushEnable(relay.id)
+      push = await pushState(relay.id)
+    } catch (e) {
+      pushError = e instanceof Error ? e.message : String(e)
+    } finally {
+      pushBusy = false
+    }
+  }
+
+  function openAddDevice() {
+    relayDialog?.close()
+    pairKey++
+    pairDialog?.showModal()
+  }
+
+  function pick(id: string) {
+    app.selectedRelay = id
+    app.selectedConversation = null
+  }
+
+  async function write(e: SubmitEvent) {
+    e.preventDefault()
+    toError = ''
+    let address = to.trim()
+    if (!address) return
+    if (!address.includes('@') && relay) address = `${address}@${relay.host}`
+    toBusy = true
+    try {
+      await startConversation(address)
+      to = ''
+    } catch (err) {
+      toError = err instanceof Error ? err.message : String(err)
+    } finally {
+      toBusy = false
+    }
+  }
+
+  async function copyAddress() {
+    if (!relay?.account) return
+    await navigator.clipboard.writeText(addressOf(relay))
+    copied = true
+    setTimeout(() => (copied = false), 1600)
+  }
+
+  function preview(c: (typeof conversations)[number]): string {
+    const last = c.messages[c.messages.length - 1]
+    if (!last) return 'No letters yet'
+    if (last.from === 'event') return last.text
+    if (last.attachment) {
+      const a = last.attachment
+      const label = a.kind === 'image' ? 'Photo' : a.kind === 'video' ? 'Video' : a.kind === 'voice' ? 'Voice note' : a.kind === 'audio' ? 'Audio' : (a.manifest.name ?? 'File')
+      const body = last.text ? `${label} · ${plainPreview(last.text)}` : label
+      if (c.groupId && last.from === 'them') {
+        const g = app.vault.groups[c.groupId]
+        return `${memberName(g?.state.members.find((m) => m.account_id === last.sender), last.sender)}: ${body}`
+      }
+      return (last.from === 'me' ? 'You: ' : '') + body
+    }
+    if (c.groupId && last.from === 'them') {
+      const g = app.vault.groups[c.groupId]
+      return `${memberName(g?.state.members.find((m) => m.account_id === last.sender), last.sender)}: ${plainPreview(last.text)}`
+    }
+    return (last.from === 'me' ? 'You: ' : '') + plainPreview(last.text)
+  }
+</script>
+
+<div class="shell" class:reading={!!open}>
+  <nav class="rail" aria-label="Relays">
+    {#each app.vault.relays as r (r.id)}
+      <button
+        class="relay"
+        class:active={r.id === app.selectedRelay}
+        onclick={() => pick(r.id)}
+        title={r.host}
+        aria-label="{r.host}{unreadByRelay[r.id] ? `, ${unreadByRelay[r.id]} unread` : ''}"
+        aria-current={r.id === app.selectedRelay ? 'true' : undefined}
+      >
+        <Postmark id={r.id} size={40} />
+        {#if unreadByRelay[r.id]}<span class="badge">{unreadByRelay[r.id]}</span>{/if}
+      </button>
+    {/each}
+    <button class="add" onclick={() => openAdd()} aria-label="Add a relay" title="Add a relay">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+    </button>
+  </nav>
+
+  <section class="list" aria-label="Letters">
+    {#if relay}
+      <header class="list-head">
+        <button class="relay-name" onclick={openRelayDetails}>
+          <span class="host">{relay.host}</span>
+          <span class="sub">
+            {#if relay.syncError}<span class="warn">Can't reach relay</span>
+            {:else if relay.account}Relay details
+            {:else}No account yet{/if}
+          </span>
+        </button>
+      </header>
+
+      {#if relay.account}
+        <form class="write" onsubmit={write}>
+          <label class="visually-hidden" for="to">Write to an address</label>
+          <div class="write-row">
+            <input id="to" name="to" class="field" bind:value={to} placeholder="Write to name@{relay.host}" spellcheck="false" autocomplete="off" />
+            <button type="button" class="new-group" onclick={openNewGroup} title="New group" aria-label="New group">
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="9" cy="9" r="3.2" fill="none" stroke="currentColor" stroke-width="1.7" /><path d="M3.5 18.5c.6-3 2.8-4.6 5.5-4.6s4.9 1.6 5.5 4.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /><path d="M18 8v6M15 11h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg>
+            </button>
+          </div>
+          {#if toError}<p class="error" role="alert">{toError}</p>{/if}
+          {#if toBusy}<p class="muted small">Looking up keys…</p>{/if}
+        </form>
+
+        {#if conversations.length === 0}
+          <div class="empty">
+            <p>No letters on {relay.host} yet.</p>
+            <p class="muted">Write to someone by their address, or share yours:</p>
+            <button class="mine" onclick={copyAddress}>
+              <span>{addressOf(relay)}</span>
+              <span class="copy">{copied ? 'Copied' : 'Copy'}</span>
+            </button>
+          </div>
+        {:else}
+          <ul class="convs">
+            {#each conversations as c (c.id)}
+              {@const contact = app.vault.contacts[c.contactId]}
+              <li>
+                <button
+                  class="conv"
+                  class:active={c.id === app.selectedConversation}
+                  onclick={() => {
+                    app.selectedConversation = c.id
+                    markRead(c.id)
+                  }}
+                  oncontextmenu={(e) => { e.preventDefault(); convMenu = { x: e.clientX, y: e.clientY, id: c.id }; convMenuOpen = true }}
+                >
+                  {#if c.groupId && app.vault.groups[c.groupId]}
+                    <GroupMark group={app.vault.groups[c.groupId]} size={40} />
+                  {:else}
+                    <Avatar id={c.contactId} url={profileOf(contact, c.relayId)?.avatarUrl} size={40} />
+                  {/if}
+                  <span class="conv-main">
+                    <span class="conv-top">
+                      <span class="name"><bdi>{c.groupId ? (app.vault.groups[c.groupId]?.state.name ?? 'Group') : contact ? contactName(contact, c.relayId) : strangerName(c.contactId)}</bdi></span>
+                      <span class="when tabular">{formatWhen(c.updatedAt)}</span>
+                    </span>
+                    <span class="conv-bottom">
+                      {#if contact?.identityWarning}<span class="flag" title={contact.identityWarning}>Identity changed</span>{/if}
+                      <span class="preview" class:unread={c.unread > 0}>{preview(c)}</span>
+                      {#if c.unread}<span class="dot" aria-label="{c.unread} unread"></span>{/if}
+                    </span>
+                  </span>
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      {:else}
+        <div class="empty">
+          <p>You trust this relay but haven't made an account on it yet.</p>
+          <button class="btn" onclick={() => openAdd(relay.id)}>Create account</button>
+        </div>
+      {/if}
+    {/if}
+  </section>
+
+  <section class="main">
+    {#if open}
+      {#if open.groupId}
+        {#key open.id}<GroupView conv={open} onBack={() => (app.selectedConversation = null)} />{/key}
+      {:else}
+        {#key open.id}<ConversationView conv={open} onBack={() => (app.selectedConversation = null)} />{/key}
+      {/if}
+    {:else}
+      <div class="placeholder">
+        <p>Choose a letter, or write to someone by their address.</p>
+      </div>
+    {/if}
+  </section>
+</div>
+
+<CallScreen />
+
+<dialog bind:this={addDialog} onclose={() => (setupResume = null)}>
+  <div class="dialog-body">
+    {#key setupKey}
+      <RelaySetup startAt={setupResume} onDone={() => addDialog?.close()} />
+    {/key}
+  </div>
+</dialog>
+
+<dialog bind:this={relayDialog} onclose={() => (confirmErase = false)}>
+  {#if relay}
+    <div class="dialog-body details">
+      <div class="identity">
+        <Postmark id={relay.id} size={56} />
+        <div>
+          <h2>{relay.host}</h2>
+          <p class="muted small">Trusted {formatWhen(relay.trustedAt, true)}</p>
+        </div>
+      </div>
+      {#if relay.account}
+        {@const mine = relay.account.profile}
+        <div class="me">
+          <Avatar id={app.vault.identity?.account_id ?? ''} url={mine?.avatarUrl} size={48} stamp={false} />
+          <div class="me-text">
+            <p class="me-name">{mine?.text.name ?? 'No public profile'}</p>
+            <p class="muted small">{mine ? 'Visible to anyone who looks you up here' : 'You appear as your address only'}</p>
+          </div>
+          <button class="btn quiet small-btn" onclick={editProfile}>{mine ? 'Edit' : 'Set up'}</button>
+        </div>
+        <div>
+          <p class="label">Your address</p>
+          <button class="mine" onclick={copyAddress}><span>{addressOf(relay)}</span><span class="copy">{copied ? 'Copied' : 'Copy'}</span></button>
+        </div>
+        <div>
+          <p class="label">Devices</p>
+          <button class="btn quiet" onclick={openAddDevice}>Add a device…</button>
+          <p class="muted small">Pair another phone or computer with this account. The account keys travel to it end-to-end; the relay can't read them.</p>
+        </div>
+        <div>
+          <p class="label">Notifications</p>
+          {#if push === 'unsupported'}
+            <p class="muted small">This browser or relay can't deliver wake-up pings. Letters still arrive whenever Stillpost is open.</p>
+          {:else}
+            <button class="btn quiet" disabled={pushBusy} onclick={togglePush}>
+              {push === 'on' ? 'Turn off notifications' : push === 'denied' ? 'Notifications blocked in the browser' : 'Turn on notifications'}
+            </button>
+            <p class="muted small">The relay pings this device when mail is waiting. The ping says nothing about who wrote or what.</p>
+          {/if}
+          {#if pushError}<p class="error" role="alert">{pushError}</p>{/if}
+        </div>
+        <dl class="facts">
+          <div><dt>One-time keys ready</dt><dd class="tabular">{relay.account.prekeys.length}</dd></div>
+          <div><dt>Running</dt><dd class="tabular">{APP_VERSION}</dd></div>
+          <div><dt>Last checked</dt><dd>{relay.lastSync ? formatWhen(relay.lastSync, true) : 'Not yet'}</dd></div>
+          {#if relay.rejected}<div><dt>Discarded letters</dt><dd class="tabular warn">{relay.rejected} failed verification</dd></div>{/if}
+        </dl>
+      {/if}
+      {#if relay.syncError}<p class="error">{relay.syncError}</p>{/if}
+      <div>
+        <p class="label">Relay fingerprint</p>
+        <Fingerprint hex={relay.info.root_fingerprint} />
+      </div>
+      <div class="row">
+        <button class="btn quiet" onclick={() => relayDialog?.close()}>Close</button>
+        {#if !confirmErase}
+          <button class="btn danger" onclick={() => (confirmErase = true)}>Remove relay…</button>
+        {:else}
+          <button class="btn danger" onclick={async () => { relayDialog?.close(); await removeRelay(relay.id) }}>Remove relay and its letters</button>
+        {/if}
+      </div>
+      <details class="erase">
+        <summary>Erase this device</summary>
+        <p class="muted small">Deletes every key, relay, and letter stored in this browser. Without a backup, the accounts can't be recovered.</p>
+        <button class="btn danger" onclick={eraseEverything}>Erase everything on this device</button>
+      </details>
+    </div>
+  {/if}
+</dialog>
+
+<dialog bind:this={pairDialog}>
+  <div class="dialog-body">
+    {#key pairKey}
+      {#if relay?.account}<AddDevice relayId={relay.id} onDone={() => pairDialog?.close()} />{/if}
+    {/key}
+  </div>
+</dialog>
+
+<dialog bind:this={groupDialog}>
+  <form class="dialog-body newgroup" onsubmit={makeGroup}>
+    <h2>New group</h2>
+    <p class="muted small">
+      Up to 256 people. Everyone you add sees who else is in it. You can reach people on relays where you have an account.
+    </p>
+    <label class="stack-label">
+      <span class="label">Name</span>
+      <input class="field" name="gname" bind:value={gName} maxlength="64" placeholder="Book club" autocomplete="off" />
+    </label>
+    <div class="stack-label">
+      <label class="label" for="gmember">People</label>
+      {#if gMembers.length}
+        <ul class="chips">
+          {#each gMembers as a (a)}
+            <li><span>{a}</span><button type="button" aria-label="Remove {a}" onclick={() => (gMembers = gMembers.filter((x) => x !== a))}>×</button></li>
+          {/each}
+        </ul>
+      {/if}
+      <div class="chip-row">
+        <input id="gmember" name="gmember" class="field" bind:value={gInput} placeholder="name@{relay?.host ?? 'relay'}" spellcheck="false" autocomplete="off"
+          onkeydown={(e) => { if (e.key === 'Enter' || e.key === ',') addMemberChip(e) }} />
+        <button type="button" class="btn quiet small-btn" onclick={() => addMemberChip()} disabled={!gInput.trim()}>Add</button>
+      </div>
+    </div>
+    {#if gError}<p class="error" role="alert">{gError}</p>{/if}
+    <div class="row">
+      <button class="btn" disabled={gBusy || !gName.trim() || (gMembers.length === 0 && !gInput.trim())}>{gBusy ? 'Creating and sending keys…' : 'Create group'}</button>
+      <button type="button" class="btn quiet" onclick={() => groupDialog?.close()}>Cancel</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog bind:this={profileDialog}>
+  <div class="dialog-body">
+    {#key profileKey}
+      {#if relay}<ProfileEditor relayId={relay.id} onDone={() => profileDialog?.close()} />{/if}
+    {/key}
+  </div>
+</dialog>
+
+{#if convMenuOpen && convMenu}
+  {@const cm = convMenu as { x: number; y: number; id: string }}
+  {@const conv = app.vault.conversations[cm.id]}
+  <ContextMenu
+    x={cm.x}
+    y={cm.y}
+    items={conv && !conv.groupId
+      ? [
+          { label: 'Open', run: () => (app.selectedConversation = conv.id) },
+          ...(conv.unread ? [{ label: 'Mark as read', run: () => markRead(conv.id) }] : []),
+          { sep: true },
+          { label: 'Delete conversation', danger: true, run: () => void deleteConversation(conv.id) },
+        ]
+      : [{ label: 'Open', run: () => (app.selectedConversation = conv.id) }]}
+    onClose={() => (convMenuOpen = false)}
+  />
+{/if}
+
+<style>
+  .write-row {
+    display: flex;
+    gap: 0.5rem;
+  }
+  .write-row .field {
+    flex: 1;
+    min-width: 0;
+  }
+  .new-group {
+    flex: none;
+    width: 2.5rem;
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--rule-strong);
+    border-radius: var(--radius-s);
+    background: none;
+    color: var(--graphite);
+    cursor: pointer;
+  }
+  .new-group:hover {
+    color: var(--ink);
+    border-color: var(--ink);
+  }
+  .newgroup {
+    display: grid;
+    gap: 1.1rem;
+  }
+  .newgroup h2 {
+    font-size: var(--t-lg);
+    font-weight: 650;
+  }
+  .stack-label {
+    display: grid;
+    gap: 0.4rem;
+  }
+  .chips {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+  .chips li {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.25rem 0.35rem 0.25rem 0.7rem;
+    border-radius: 999px;
+    background: var(--fog);
+    font-size: var(--t-sm);
+    font-weight: 600;
+  }
+  .chips button {
+    border: none;
+    background: none;
+    width: 1.4rem;
+    height: 1.4rem;
+    border-radius: 50%;
+    cursor: pointer;
+    color: var(--graphite);
+    font-size: 1rem;
+    line-height: 1;
+  }
+  .chips button:hover {
+    background: var(--rule);
+    color: var(--ink);
+  }
+  .chip-row {
+    display: flex;
+    gap: 0.5rem;
+  }
+  .chip-row .field {
+    flex: 1;
+  }
+  .me {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    padding: 0.8rem;
+    border-radius: var(--radius-s);
+    background: var(--fog);
+  }
+  .me-text {
+    flex: 1;
+    min-width: 0;
+  }
+  .me-name {
+    font-weight: 650;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .small-btn {
+    min-height: 2.1rem;
+    padding: 0 0.85rem;
+    font-size: var(--t-sm);
+  }
+  .shell {
+    height: 100%;
+    display: grid;
+    grid-template-columns: 4.5rem minmax(17rem, 22rem) minmax(0, 1fr);
+  }
+  .rail {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 1rem 0;
+    border-right: 1px solid var(--rule);
+    overflow-y: auto;
+  }
+  .relay,
+  .add {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 3rem;
+    height: 3rem;
+    border-radius: 14px;
+    border: 2px solid transparent;
+    background: none;
+    padding: 0;
+    cursor: pointer;
+  }
+  .relay.active {
+    border-color: var(--ink);
+  }
+  .relay:not(.active):hover {
+    border-color: var(--rule-strong);
+  }
+  .add {
+    color: var(--graphite);
+    border: 1.5px dashed var(--rule-strong);
+  }
+  .add:hover {
+    color: var(--ink);
+    border-color: var(--ink);
+  }
+  .badge {
+    position: absolute;
+    top: -0.3rem;
+    right: -0.35rem;
+    min-width: 1.15rem;
+    height: 1.15rem;
+    padding: 0 0.3rem;
+    border-radius: 999px;
+    background: var(--wax);
+    color: #fff;
+    font-size: 0.6875rem;
+    font-weight: 700;
+    line-height: 1.15rem;
+  }
+
+  .list {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border-right: 1px solid var(--rule);
+  }
+  .list-head {
+    padding: 0.9rem 1rem 0.5rem;
+  }
+  .relay-name {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    border: none;
+    background: none;
+    padding: 0.2rem 0.3rem;
+    margin-left: -0.3rem;
+    border-radius: var(--radius-s);
+    cursor: pointer;
+    text-align: left;
+  }
+  .relay-name:hover {
+    background: var(--sheet);
+  }
+  .host {
+    font-size: var(--t-lg);
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    line-height: 1.2;
+  }
+  .sub {
+    font-size: var(--t-sm);
+    color: var(--graphite);
+  }
+  .warn {
+    color: var(--wax);
+  }
+  .write {
+    padding: 0.4rem 1rem 0.8rem;
+    display: grid;
+    gap: 0.4rem;
+  }
+  .write .field {
+    min-height: 2.5rem;
+    font-size: var(--t-base);
+  }
+  .small {
+    font-size: var(--t-sm);
+  }
+  .convs {
+    list-style: none;
+    margin: 0;
+    padding: 0 0.5rem 1rem;
+    overflow-y: auto;
+  }
+  .conv {
+    width: 100%;
+    display: flex;
+    gap: 0.75rem;
+    align-items: center;
+    padding: 0.6rem 0.5rem;
+    border: none;
+    border-radius: 10px;
+    background: none;
+    cursor: pointer;
+    text-align: left;
+  }
+  .conv:hover {
+    background: color-mix(in srgb, var(--sheet) 70%, transparent);
+  }
+  .conv.active {
+    background: var(--sheet);
+  }
+  .conv-main {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    gap: 0.1rem;
+  }
+  .conv-top,
+  .conv-bottom {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    min-width: 0;
+  }
+  .name {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1;
+  }
+  .when {
+    font-size: var(--t-xs);
+    color: var(--graphite);
+    flex: none;
+  }
+  .preview {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--t-sm);
+    color: var(--graphite);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .preview.unread {
+    color: var(--ink);
+    font-weight: 550;
+  }
+  .flag {
+    flex: none;
+    font-size: var(--t-xs);
+    font-weight: 600;
+    color: var(--wax);
+  }
+  .dot {
+    flex: none;
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    background: var(--ink);
+    align-self: center;
+  }
+  .empty {
+    padding: 1.5rem 1rem;
+    display: grid;
+    gap: 0.6rem;
+    justify-items: start;
+  }
+  .mine {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    width: 100%;
+    padding: 0.65rem 0.8rem;
+    border: 1px dashed var(--rule-strong);
+    border-radius: var(--radius-s);
+    background: none;
+    cursor: pointer;
+    text-align: left;
+    font-size: var(--t-sm);
+    font-weight: 600;
+  }
+  .mine span:first-child {
+    flex: 1;
+    word-break: break-all;
+  }
+  .copy {
+    color: var(--graphite);
+    font-weight: 600;
+    flex: none;
+  }
+  .mine:hover {
+    border-style: solid;
+  }
+
+  .main {
+    min-width: 0;
+    min-height: 0;
+    background: var(--sheet);
+  }
+  .placeholder {
+    height: 100%;
+    display: grid;
+    place-items: center;
+    color: var(--graphite);
+    padding: 2rem;
+    text-align: center;
+  }
+
+  .dialog-body {
+    padding: clamp(1.25rem, 4vw, 2rem);
+  }
+  .details {
+    display: grid;
+    gap: 1.25rem;
+  }
+  .details h2 {
+    font-size: var(--t-lg);
+    font-weight: 650;
+  }
+  .identity {
+    display: flex;
+    gap: 1rem;
+    align-items: center;
+  }
+  .label {
+    font-size: var(--t-sm);
+    font-weight: 600;
+    margin-bottom: 0.4rem;
+  }
+  .facts {
+    margin: 0;
+    display: grid;
+    gap: 0.4rem;
+  }
+  .facts div {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    padding-bottom: 0.4rem;
+    border-bottom: 1px solid var(--rule);
+  }
+  .facts dt {
+    color: var(--graphite);
+  }
+  .facts dd {
+    margin: 0;
+    font-weight: 600;
+  }
+  .row {
+    display: flex;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+  }
+  .erase summary {
+    cursor: pointer;
+    color: var(--graphite);
+    font-size: var(--t-sm);
+  }
+  .erase[open] {
+    display: grid;
+    gap: 0.6rem;
+  }
+
+  /* Narrow screens: rail across the top, one pane at a time. */
+  @media (max-width: 760px) {
+    .shell {
+      grid-template-columns: 1fr;
+      grid-template-rows: auto 1fr;
+    }
+    .rail {
+      flex-direction: row;
+      border-right: none;
+      border-bottom: 1px solid var(--rule);
+      padding: 0.6rem 1rem;
+      overflow-x: auto;
+    }
+    .list {
+      border-right: none;
+    }
+    .main {
+      display: none;
+    }
+    .shell.reading .list,
+    .shell.reading .rail {
+      display: none;
+    }
+    .shell.reading {
+      grid-template-rows: 1fr;
+    }
+    .shell.reading .main {
+      display: block;
+    }
+  }
+</style>
