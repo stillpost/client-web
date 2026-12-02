@@ -1,7 +1,7 @@
 // Relay transport. Requests and responses are SPT envelopes built and
 // verified by the core; HTTP status only signals transport failure (§9.8).
 import { core, fromHex, now, toHex } from './core'
-import type { Identity, RelayInfo } from './types'
+import type { DeviceKeys, Identity, RelayInfo } from './types'
 
 export class RelayError extends Error {
   constructor(
@@ -49,9 +49,16 @@ const messages: Record<string, string> = {
   PROFILE_REJECTED: 'The relay refused this profile.',
   RATE_LIMITED: 'The relay is asking you to slow down. Try again in a minute.',
   DEVICE_REVOKED: 'This device has been revoked for this account.',
+  PAIRING_NOT_FOUND: 'That pairing code is wrong or has expired. Start again on the device that has your account.',
 }
 
-export async function control<T = any>(identity: Identity, relay: RelayInfo, base: string, op: number, body: Record<string, unknown> = {}): Promise<T> {
+export async function control<T = any>(
+  identity: Identity | DeviceKeys,
+  relay: RelayInfo,
+  base: string,
+  op: number,
+  body: Record<string, unknown> = {},
+): Promise<T> {
   const req = await core<{ blob: string; request_id: string }>('control_request', { identity, relay, op, body, now: now() })
   let res: Response
   try {

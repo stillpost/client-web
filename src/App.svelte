@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { app, boot, eraseEverything } from './lib/app.svelte'
+  import { app, boot, eraseEverything, parsePairingHash, clearPairingHash } from './lib/app.svelte'
   import Onboarding from './lib/Onboarding.svelte'
   import Shell from './lib/Shell.svelte'
+  import Pairing from './lib/Pairing.svelte'
 
   onMount(boot)
 
@@ -11,6 +12,9 @@
   // first account stays in onboarding to see and copy its new address.
   let onboarded = $state(false)
   let decided = false
+  // A `#pair=…` link (from a scanned or opened QR) starts pairing directly.
+  let pairing = $state(false)
+  const pairLink = parsePairingHash()
   const hasAccount = $derived(app.vault.relays.some((r) => r.account))
   $effect(() => {
     if (app.ready && !decided) {
@@ -19,6 +23,16 @@
     }
   })
   const pendingRelay = $derived(app.vault.relays.find((r) => !r.account)?.id ?? null)
+
+  function finishPairing() {
+    clearPairingHash()
+    pairing = false
+    onboarded = true
+  }
+  function leavePairing() {
+    clearPairingHash()
+    pairing = false
+  }
 
   $effect(() => {
     const unread = Object.values(app.vault.conversations).reduce((n, c) => n + c.unread, 0)
@@ -35,8 +49,10 @@
     <p class="muted">Nothing has been changed. If this browser's site data was partly cleared, the stored keys are gone and this device has to start over.</p>
     <button class="btn danger" onclick={eraseEverything}>Erase and start over</button>
   </main>
+{:else if !onboarded && (pairing || pairLink)}
+  <Pairing initial={pairLink} onDone={finishPairing} onCancel={leavePairing} />
 {:else if !onboarded}
-  <Onboarding onDone={() => (onboarded = true)} resumeRelay={hasAccount ? null : pendingRelay} />
+  <Onboarding onDone={() => (onboarded = true)} onPair={() => (pairing = true)} resumeRelay={hasAccount ? null : pendingRelay} />
 {:else}
   <Shell />
 {/if}

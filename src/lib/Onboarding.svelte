@@ -3,7 +3,7 @@
   import Postmark from './Postmark.svelte'
   import RelaySetup from './RelaySetup.svelte'
 
-  let { onDone, resumeRelay = null }: { onDone: () => void; resumeRelay?: string | null } = $props()
+  let { onDone, onPair, resumeRelay = null }: { onDone: () => void; onPair?: () => void; resumeRelay?: string | null } = $props()
   let started = $state(untrack(() => resumeRelay) !== null)
 </script>
 
@@ -34,6 +34,10 @@
           You'll pick a relay, check its identity, then create your account there. It takes about a minute.
         </p>
         <button class="btn" onclick={() => (started = true)}>Add a relay</button>
+        {#if onPair}
+          <button class="btn quiet" onclick={onPair}>Use another device</button>
+          <p class="muted small hint">Already have Stillpost on a phone or computer? Pair this one with a code from it.</p>
+        {/if}
       </div>
     {/if}
   </section>
@@ -109,6 +113,10 @@
     line-height: 1.15;
     font-weight: 650;
     letter-spacing: -0.015em;
+  }
+  .hint {
+    font-size: var(--t-sm);
+    margin-top: -0.4rem;
   }
   @media (max-width: 860px) {
     .onboarding {

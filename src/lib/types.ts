@@ -12,6 +12,18 @@ export interface Identity {
   encryption_spki: string
 }
 
+/** Device-only keys (§18.3): enough to sign a pairing request and receive the
+ * sealed response, but without the account root. The root arrives during
+ * pairing; `account_id` is present only after it is bound. */
+export interface DeviceKeys {
+  sign_seed: string
+  enc_seed: string
+  device_id: string
+  signing_spki: string
+  encryption_spki: string
+  account_id?: string
+}
+
 /** A relay as verified from its root-signed descriptor and pinned by the user. */
 export interface RelayInfo {
   server_id: string

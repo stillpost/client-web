@@ -50,6 +50,12 @@ export const Op = {
   transferPut: 12,
   transferGet: 13,
   iceServers: 14,
+  pushRegister: 15,
+  pairingOpen: 16,
+  pairingRead: 17,
+  pairingWrite: 18,
+  deviceAdd: 19,
+  pairingRespond: 20,
 } as const
 
 const HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'))

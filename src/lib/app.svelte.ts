@@ -2,7 +2,7 @@
 // encrypted vault after every mutation.
 import { core, fromHex, now, Op, toHex } from './core'
 import { control, fetchDescriptor, normalizeUrl, RelayError } from './relay'
-import type { AttachmentRef, AvatarRef, Contact, Conversation, Group, GroupMember, GroupState, Identity, Message, Prekey, ProfileView, ReceivingChain, Relay, RelayInfo, SendingChain, Vault } from './types'
+import type { AttachmentRef, AvatarRef, Contact, Conversation, DeviceKeys, Group, GroupMember, GroupState, Identity, Message, Prekey, ProfileView, ReceivingChain, Relay, RelayInfo, SendingChain, Vault } from './types'
 import { emptyVault } from './types'
 import { deleteFile, eraseVault, getFile, loadVault, saveVault } from './vault'
 import { canStream, streamUrl } from './stream'
@@ -180,6 +180,208 @@ export async function createAccount(relayId: string, handle: string | null = nul
   relay.account = { username: reg.username, prekeys: prekeys.keep, createdAt: now() }
   await persist()
   void syncRelay(relay)
+}
+
+// ---------------------------------------------------------------------------
+// Device pairing (§18.3): one key-holding device provisions another over the
+// relay. The relay sees only H(secret) and sealed blobs; the account root
+// travels end-to-end, never to the server.
+// ---------------------------------------------------------------------------
+
+export interface PairingStart {
+  secret: string
+  code: string
+  beacon_key: string
+}
+
+export interface PairingReadResult {
+  beacon: string | null
+  request: string | null
+  response: string | null
+}
+
+/** Existing device: mint the secret shown as a QR and a typed code. */
+export async function pairingStart(): Promise<PairingStart> {
+  return core<PairingStart>('pairing_new')
+}
+
+/** Epoch of this account's current root manifest on the relay. */
+async function accountEpoch(relay: Relay, id: Identity): Promise<number> {
+  const b = await control<{ manifest: string }>(id, relay.info, relay.url, Op.lookup, { address: addressOf(relay) })
+  const info = await core<{ epoch: number }>('manifest_info', { manifest: b.manifest })
+  return info.epoch
+}
+
+/** Existing device: seal the beacon (account facts for the new device) and
+ * publish it under the hashed secret. */
+export async function pairingOpen(relayId: string, secret: string, beaconKey: string): Promise<{ epoch: number }> {
+  const relay = relayById(relayId)
+  if (!relay?.account) throw new Error('This relay has no account on it.')
+  const id = await identity()
+  const epoch = await accountEpoch(relay, id)
+  const { beacon } = await core<{ beacon: string }>('pairing_beacon_new', { identity: id, username: relay.account.username, secret, now: now() })
+  await control(id, relay.info, relay.url, Op.pairingOpen, { beacon_key: beaconKey, beacon })
+  return { epoch }
+}
+
+/** Existing device: one poll of the beacon. */
+export async function pairingPoll(relayId: string, beaconKey: string): Promise<PairingReadResult> {
+  const relay = relayById(relayId)
+  if (!relay?.account) throw new Error('This relay has no account on it.')
+  return control<PairingReadResult>(await identity(), relay.info, relay.url, Op.pairingRead, { beacon_key: beaconKey })
+}
+
+export interface PairingRequestInfo {
+  signing_spki: string
+  encryption_spki: string
+  device_id: string
+  created_at: number
+}
+
+/** Existing device: verify and describe the requesting device. */
+export async function pairingRequestInfo(request: string): Promise<PairingRequestInfo> {
+  return core<PairingRequestInfo>('pairing_request_read', { request })
+}
+
+/** Existing device: seal the account root to the approved device and answer. */
+export async function pairingApprove(relayId: string, beaconKey: string, request: string): Promise<PairingRequestInfo> {
+  const relay = relayById(relayId)
+  if (!relay?.account) throw new Error('This relay has no account on it.')
+  const id = await identity()
+  const info = await pairingRequestInfo(request)
+  const epoch = await accountEpoch(relay, id)
+  const { response } = await core<{ response: string }>('pairing_response_new', {
+    identity: id,
+    username: relay.account.username,
+    epoch,
+    encryption_spki: info.encryption_spki,
+    now: now(),
+  })
+  await control(id, relay.info, relay.url, Op.pairingRespond, { beacon_key: beaconKey, response })
+  return info
+}
+
+export interface PairingProbe {
+  url: string
+  info: RelayInfo
+  host: string
+  secret: string
+  code: string
+  beaconKey: string
+  device: DeviceKeys
+  account: {
+    account_id: string
+    username: string
+    signing_spki: string
+    encryption_spki: string
+    device_id: string
+    created_at: number
+  }
+}
+
+/** Reads `#pair=<host>&code=<CODE>` out of the URL — the link a scanned or
+ * opened pairing QR carries. Null when this isn't a pairing link. */
+export function parsePairingHash(): { host: string; code: string } | null {
+  if (!location.hash.startsWith('#pair=')) return null
+  const q = new URLSearchParams(location.hash.slice('#pair='.length))
+  const host = (q.get('host') ?? '').trim()
+  const code = (q.get('code') ?? '').trim()
+  return host && code ? { host, code } : null
+}
+
+/** Removes the pairing hash from the address bar once it has been used. */
+export function clearPairingHash() {
+  history.replaceState(null, '', location.pathname + location.search)
+}
+
+/** New device, before approval: recover the secret, verify the relay and the
+ * beacon, and hold fresh device keys in memory. Nothing is persisted. */
+export async function pairingProbe(hostInput: string, code: string): Promise<PairingProbe> {
+  const key = await core<PairingStart>('pairing_key', { code })
+  const url = normalizeUrl(hostInput)
+  const info = await fetchDescriptor(url)
+  const host = new URL(info.base_url).host
+  const device = await core<DeviceKeys>('pairing_identity_new')
+  let read: PairingReadResult
+  try {
+    read = await control<PairingReadResult>(device, info, url, Op.pairingRead, { unregistered: true, beacon_key: key.beacon_key })
+  } catch (e) {
+    if (e instanceof RelayError && e.status === 'PAIRING_NOT_FOUND') {
+      throw new RelayError('PAIRING_NOT_FOUND', `That code isn't live on ${host}. Check the relay address and ask the other device for a fresh code.`)
+    }
+    throw e
+  }
+  if (!read.beacon) throw new RelayError('PAIRING_NOT_FOUND', `That code isn't live on ${host}. It may have expired; ask for a fresh one.`)
+  const account = await core<PairingProbe['account']>('pairing_beacon_read', { beacon: read.beacon, code })
+  return { url, info, host, secret: key.secret, code: key.code, beaconKey: key.beacon_key, device, account }
+}
+
+/** New device, after approval: publish the request, wait for the sealed
+ * account root, register this device, and persist the relay. */
+export async function pairingComplete(p: PairingProbe, onStep?: (text: string) => void): Promise<Relay> {
+  if (app.vault.identity) throw new Error('This browser already holds an account. Erase it first if you mean to replace it.')
+
+  onStep?.('Asking the other device…')
+  const { request } = await core<{ request: string }>('pairing_request_new', { identity: p.device, now: now() })
+  await control(p.device, p.info, p.url, Op.pairingWrite, { beacon_key: p.beaconKey, request })
+
+  onStep?.('Waiting for the other device to approve…')
+  let response: string | null = null
+  for (let i = 0; i < 150 && !response; i++) {
+    await new Promise((r) => setTimeout(r, 2000))
+    const read = await control<PairingReadResult>(p.device, p.info, p.url, Op.pairingRead, { unregistered: true, beacon_key: p.beaconKey })
+    response = read.response
+  }
+  if (!response) throw new RelayError('PAIRING_NOT_FOUND', 'The other device didn’t approve in time. Ask for a fresh code and start again.')
+
+  onStep?.('Opening the sealed account…')
+  const prov = await core<{ root_seed: string; account_id: string; username: string; epoch: number }>('pairing_response_read', {
+    identity: p.device,
+    response,
+    signing_spki: p.account.signing_spki,
+    account_id: p.account.account_id,
+  })
+  if (prov.account_id !== p.account.account_id) throw new Error('The account in the sealed response does not match the one shown. Nothing was changed.')
+  const id = await core<Identity>('device_identity_seeded', {
+    root_seed: prov.root_seed,
+    sign_seed: p.device.sign_seed,
+    enc_seed: p.device.enc_seed,
+    device_id: p.device.device_id,
+  })
+  app.vault.identity = id
+  await persist()
+
+  onStep?.('Registering this device…')
+  const prekeys = await makePrekeys(id, PREKEY_TARGET)
+  const addDevice = async (epoch: number) => {
+    const { manifest } = await core<{ manifest: string }>('manifest_at', { identity: id, epoch, now: now() })
+    await control(id, p.info, p.url, Op.deviceAdd, { manifest, prekeys: prekeys.records })
+  }
+  try {
+    await addDevice(prov.epoch + 1)
+  } catch (e) {
+    // Another device may have added itself first, moving the epoch.
+    if (!(e instanceof RelayError && e.status === 'AUTHORIZATION_FAILED')) throw e
+    const b = await control<{ manifest: string }>(id, p.info, p.url, Op.lookup, { address: `${prov.username}@${p.host}` })
+    const info = await core<{ epoch: number }>('manifest_info', { manifest: b.manifest })
+    await addDevice(info.epoch + 1)
+  }
+
+  const relay: Relay = {
+    id: p.info.server_id,
+    url: p.url,
+    host: p.host,
+    info: p.info,
+    trustedAt: now(),
+    rejected: 0,
+    account: { username: prov.username, prekeys: prekeys.keep, createdAt: now() },
+  }
+  app.vault.relays.push(relay)
+  app.selectedRelay = relay.id
+  await persist()
+  onStep?.('Done')
+  void syncRelay(relay)
+  return relay
 }
 
 // ---------------------------------------------------------------------------
