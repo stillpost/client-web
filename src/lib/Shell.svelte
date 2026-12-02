@@ -5,6 +5,7 @@
   import ProfileEditor from './ProfileEditor.svelte'
   import Fingerprint from './Fingerprint.svelte'
   import RelaySetup from './RelaySetup.svelte'
+  import AddDevice from './AddDevice.svelte'
   import ConversationView from './ConversationView.svelte'
   import GroupView from './GroupView.svelte'
   import GroupMark from './GroupMark.svelte'
@@ -24,6 +25,8 @@
   let gBusy = $state(false)
   let setupKey = $state(0)
   let setupResume = $state<string | null>(null)
+  let pairDialog = $state<HTMLDialogElement>()
+  let pairKey = $state(0)
   let to = $state('')
   let toError = $state('')
   let toBusy = $state(false)
@@ -86,6 +89,12 @@
     relayDialog?.close()
     profileKey++
     profileDialog?.showModal()
+  }
+
+  function openAddDevice() {
+    relayDialog?.close()
+    pairKey++
+    pairDialog?.showModal()
   }
 
   function pick(id: string) {
@@ -286,6 +295,11 @@
           <p class="label">Your address</p>
           <button class="mine" onclick={copyAddress}><span>{addressOf(relay)}</span><span class="copy">{copied ? 'Copied' : 'Copy'}</span></button>
         </div>
+        <div>
+          <p class="label">Devices</p>
+          <button class="btn quiet" onclick={openAddDevice}>Add a device…</button>
+          <p class="muted small">Pair another phone or computer with this account. The account keys travel to it end-to-end; the relay can't read them.</p>
+        </div>
         <dl class="facts">
           <div><dt>One-time keys ready</dt><dd class="tabular">{relay.account.prekeys.length}</dd></div>
           <div><dt>Last checked</dt><dd>{relay.lastSync ? formatWhen(relay.lastSync, true) : 'Not yet'}</dd></div>
@@ -312,6 +326,14 @@
       </details>
     </div>
   {/if}
+</dialog>
+
+<dialog bind:this={pairDialog}>
+  <div class="dialog-body">
+    {#key pairKey}
+      {#if relay?.account}<AddDevice relayId={relay.id} onDone={() => pairDialog?.close()} />{/if}
+    {/key}
+  </div>
 </dialog>
 
 <dialog bind:this={groupDialog}>
