@@ -24,9 +24,55 @@ const PREFIX = '/_stillpost/media/'
 const TIMEOUT_MS = 60000
 const SHELL = 'stillpost-shell-v1'
 
+// Web-push wake-ups (§15.7): pushes carry no content, so there is nothing
+// to decrypt here and nothing to leak. An open page syncs at once; with no
+// page open, a quiet notification says mail is waiting.
+self.addEventListener('push', (event) => {
+  event.waitUntil(
+    (async () => {
+      const pages = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+      for (const c of pages) c.postMessage({ type: 'stillpost-push' })
+      if (pages.some((c) => c.visibilityState === 'visible')) return
+      await self.registration.showNotification('Stillpost', {
+        body: 'New mail is waiting. Open Stillpost to read it.',
+        tag: 'stillpost-mail',
+        icon: '/icons/icon-192.png',
+        badge: '/icons/icon-192.png',
+        data: { url: '/' },
+      })
+    })(),
+  )
+})
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  event.waitUntil(
+    (async () => {
+      const pages = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+      const visible = pages.find((c) => c.visibilityState === 'visible')
+      if (visible) return visible.focus()
+      if (pages.length) return pages[0].focus()
+      return self.clients.openWindow('/')
+    })(),
+  )
+})
+
+self.addEventListener('message', (e) => {
+  if (e.data?.type === 'SKIP_WAITING') self.skipWaiting()
+})
+
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url)
   if (url.origin !== self.location.origin) return
+  // The changelog feeds the update prompt: always fresh, cache as fallback.
+  if (url.pathname === '/changelog.json' && event.request.method === 'GET') {
+    event.respondWith(fetch(event.request).then((res) => {
+      const copy = res.clone()
+      caches.open(SHELL).then((c) => c.put(event.request, copy))
+      return res
+    }).catch(() => caches.match(event.request).then((h) => h ?? new Response('Offline', { status: 503 }))))
+    return
+  }
   if (url.pathname.startsWith(PREFIX) && event.request.method === 'GET') {
     event.respondWith(serve(event, url))
     return

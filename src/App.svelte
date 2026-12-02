@@ -4,6 +4,9 @@
   import Onboarding from './lib/Onboarding.svelte'
   import Shell from './lib/Shell.svelte'
   import Pairing from './lib/Pairing.svelte'
+  import UpdatePrompt from './lib/UpdatePrompt.svelte'
+  import WhatsNew from './lib/WhatsNew.svelte'
+  import { APP_VERSION } from './lib/version'
 
   onMount(boot)
 
@@ -20,8 +23,21 @@
     if (app.ready && !decided) {
       decided = true
       onboarded = hasAccount
+      // An updated install shows its changelog once.
+      try {
+        if (localStorage.getItem('sp-whatsnew') !== APP_VERSION) showWhatsNew = true
+      } catch {
+        /* storage unavailable: skip the nicety */
+      }
     }
   })
+  let showWhatsNew = $state(false)
+  function seenWhatsNew() {
+    try {
+      localStorage.setItem('sp-whatsnew', APP_VERSION)
+    } catch {}
+    showWhatsNew = false
+  }
   const pendingRelay = $derived(app.vault.relays.find((r) => !r.account)?.id ?? null)
 
   function finishPairing() {
@@ -55,6 +71,15 @@
   <Onboarding onDone={() => (onboarded = true)} onPair={() => (pairing = true)} resumeRelay={hasAccount ? null : pendingRelay} />
 {:else}
   <Shell />
+{/if}
+
+<UpdatePrompt />
+{#if showWhatsNew}
+  <dialog open>
+    <div class="dialog-body">
+      <WhatsNew onDone={seenWhatsNew} />
+    </div>
+  </dialog>
 {/if}
 
 <style>

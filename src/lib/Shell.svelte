@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { app, relayById, addressOf, contactName, strangerName, profileOf, memberName, startConversation, createGroup, markRead, eraseEverything, removeRelay } from './app.svelte'
+  import { app, relayById, addressOf, contactName, strangerName, profileOf, memberName, startConversation, createGroup, markRead, eraseEverything, removeRelay, pushState, pushEnable, pushDisable, type PushState } from './app.svelte'
   import Postmark from './Postmark.svelte'
   import Avatar from './Avatar.svelte'
   import ProfileEditor from './ProfileEditor.svelte'
@@ -32,6 +32,9 @@
   let toBusy = $state(false)
   let copied = $state(false)
   let confirmErase = $state(false)
+  let push = $state<PushState>('unsupported')
+  let pushBusy = $state(false)
+  let pushError = $state('')
 
   const relay = $derived(relayById(app.selectedRelay))
   const conversations = $derived(
@@ -89,6 +92,31 @@
     relayDialog?.close()
     profileKey++
     profileDialog?.showModal()
+  }
+
+  async function refreshPush() {
+    push = relay ? await pushState(relay.id) : 'unsupported'
+    pushError = ''
+  }
+
+  function openRelayDetails() {
+    void refreshPush()
+    relayDialog?.showModal()
+  }
+
+  async function togglePush() {
+    if (!relay || pushBusy) return
+    pushBusy = true
+    pushError = ''
+    try {
+      if (push === 'on') await pushDisable(relay.id)
+      else await pushEnable(relay.id)
+      push = await pushState(relay.id)
+    } catch (e) {
+      pushError = e instanceof Error ? e.message : String(e)
+    } finally {
+      pushBusy = false
+    }
   }
 
   function openAddDevice() {
@@ -171,7 +199,7 @@
   <section class="list" aria-label="Letters">
     {#if relay}
       <header class="list-head">
-        <button class="relay-name" onclick={() => relayDialog?.showModal()}>
+        <button class="relay-name" onclick={openRelayDetails}>
           <span class="host">{relay.host}</span>
           <span class="sub">
             {#if relay.syncError}<span class="warn">Can't reach relay</span>
@@ -299,6 +327,18 @@
           <p class="label">Devices</p>
           <button class="btn quiet" onclick={openAddDevice}>Add a device…</button>
           <p class="muted small">Pair another phone or computer with this account. The account keys travel to it end-to-end; the relay can't read them.</p>
+        </div>
+        <div>
+          <p class="label">Notifications</p>
+          {#if push === 'unsupported'}
+            <p class="muted small">This browser or relay can't deliver wake-up pings. Letters still arrive whenever Stillpost is open.</p>
+          {:else}
+            <button class="btn quiet" disabled={pushBusy} onclick={togglePush}>
+              {push === 'on' ? 'Turn off notifications' : push === 'denied' ? 'Notifications blocked in the browser' : 'Turn on notifications'}
+            </button>
+            <p class="muted small">The relay pings this device when mail is waiting. The ping says nothing about who wrote or what.</p>
+          {/if}
+          {#if pushError}<p class="error" role="alert">{pushError}</p>{/if}
         </div>
         <dl class="facts">
           <div><dt>One-time keys ready</dt><dd class="tabular">{relay.account.prekeys.length}</dd></div>

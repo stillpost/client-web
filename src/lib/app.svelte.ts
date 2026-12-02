@@ -283,8 +283,8 @@ export interface PairingProbe {
  * opened pairing QR carries. Null when this isn't a pairing link. */
 export function parsePairingHash(): { host: string; code: string } | null {
   if (!location.hash.startsWith('#pair=')) return null
-  const q = new URLSearchParams(location.hash.slice('#pair='.length))
-  const host = (q.get('host') ?? '').trim()
+  const q = new URLSearchParams(location.hash.slice(1))
+  const host = (q.get('pair') ?? '').trim()
   const code = (q.get('code') ?? '').trim()
   return host && code ? { host, code } : null
 }
@@ -385,6 +385,60 @@ export async function pairingComplete(p: PairingProbe, onStep?: (text: string) =
 }
 
 // ---------------------------------------------------------------------------
+// Web-push wake-ups (§15.7): the relay pings the browser when mail is
+// waiting. Pushes carry no content — the worker shows at most "new mail"
+// and the page fetches and decrypts as usual, so the push provider learns
+// nothing but the fact of a wake-up.
+// ---------------------------------------------------------------------------
+
+export type PushState = 'unsupported' | 'denied' | 'off' | 'on'
+
+function pushSupported(): boolean {
+  return typeof navigator !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
+}
+
+export async function pushState(relayId: string): Promise<PushState> {
+  const relay = relayById(relayId)
+  if (!relay?.account || !pushSupported() || !relay.info.vapid_public_key) return 'unsupported'
+  if (Notification.permission === 'denied') return 'denied'
+  const reg = await navigator.serviceWorker.getRegistration()
+  const sub = reg ? await reg.pushManager.getSubscription() : null
+  return sub ? 'on' : 'off'
+}
+
+function vapidKeyBytes(b64url: string): BufferSource {
+  const b64 = b64url.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (b64url.length % 4)) % 4)
+  const raw = atob(b64)
+  const out = new ArrayBuffer(raw.length)
+  const view = new Uint8Array(out)
+  for (let i = 0; i < raw.length; i++) view[i] = raw.charCodeAt(i)
+  return view
+}
+
+/** Asks the browser for a push subscription and hands it to the relay. The
+ * subscription belongs to this browser, so every relay the user holds an
+ * account on can share it. */
+export async function pushEnable(relayId: string) {
+  const relay = relayById(relayId)
+  if (!relay?.account) throw new Error('No account on this relay.')
+  if (!pushSupported() || !relay.info.vapid_public_key) throw new Error('This browser does not support push notifications.')
+  if ((await Notification.requestPermission()) !== 'granted') throw new Error('Notifications stay off unless you allow them.')
+  const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' })
+  const sub =
+    (await reg.pushManager.getSubscription()) ??
+    (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapidKeyBytes(relay.info.vapid_public_key) }))
+  await control(await identity(), relay.info, relay.url, Op.pushRegister, { subscription: JSON.stringify(sub) })
+}
+
+/** Stops this relay from pinging this device. The browser subscription
+ * itself stays: other relays may still share it. */
+export async function pushDisable(relayId: string) {
+  const relay = relayById(relayId)
+  if (!relay?.account) return
+  await control(await identity(), relay.info, relay.url, Op.pushRegister, {})
+}
+
+// ---------------------------------------------------------------------------
 // Contacts and conversations
 // ---------------------------------------------------------------------------
 
@@ -394,7 +448,7 @@ interface Bundle {
   manifest: string
   server_id: string
   profile: string | null
-  devices: { device_id: string; signing_spki: string; encryption_spki: string; prekey_id: string | null; prekey_spki: string | null }[]
+  devices: { device_id: string; signing_spki: string; encryption_spki: string; prekey_id: string | null; prekey_spki: string | null; manifest?: string | null }[]
 }
 
 /** Looks an address up on the given relay and verifies the whole chain
@@ -409,10 +463,13 @@ async function lookup(relay: Relay, address: string): Promise<Bundle> {
   const verified: Bundle['devices'] = []
   for (const d of b.devices) {
     try {
-      const facts = await core<{ device_id: string }>('verify_contact', { root_spki: b.root_spki, manifest: b.manifest, signing_spki: d.signing_spki, now: now() })
+      // Each device is vouched for by its own root-signed manifest (§10.4).
+      // The account-level manifest moves forward every time a device is
+      // added, so verifying against it would silently drop every other
+      // device the moment a second one pairs.
+      const facts = await core<{ device_id: string }>('verify_contact', { root_spki: b.root_spki, manifest: d.manifest ?? b.manifest, signing_spki: d.signing_spki, now: now() })
       if (facts.device_id === d.device_id) verified.push(d)
     } catch {
-      /* device not vouched for by the root: never encrypt to it */
     }
   }
   if (verified.length === 0) throw new RelayError('UNTRUSTED_CONTACT', 'None of this account’s devices could be verified.')
@@ -457,7 +514,7 @@ async function ingestProfile(relay: Relay, c: Contact, record?: string | null) {
   let p: VerifiedProfile
   try {
     p = await core<VerifiedProfile>('verify_profile', { root_spki: c.rootSpki, record })
-  } catch {
+  } catch (e) {
     return // unverifiable profiles are ignored, never shown
   }
   c.profiles ??= {}
@@ -638,6 +695,9 @@ export function markRead(convId: string) {
   if (c && c.unread) {
     c.unread = 0
     void persist()
+    const relay = relayById(c.relayId)
+    const last = c.messages[c.messages.length - 1]
+    if (relay?.account && last) void mirror(relay, { kind: 'read', conv: c.contactId, at: last.at })
   }
 }
 
@@ -717,6 +777,7 @@ async function deliver(relay: Relay, contact: Contact, m: Message) {
     m.detail = undefined
     m.nextTry = undefined
     if (m.attachment) m.attachment.status = 'sent'
+    mirrorMessage(relay, contact.accountId, m, { root: contact.rootSpki, username })
   } catch (e) {
     scheduleRetry(m, e)
   }
@@ -1304,6 +1365,11 @@ function startSync() {
     void flushOutbox(true)
   })
   addEventListener('offline', () => (app.online = false))
+  // A push wake-up (§15.7) means mail is waiting: sync at once instead of
+  // waiting for the next tick.
+  navigator.serviceWorker?.addEventListener('message', (e) => {
+    if (e.data?.type === 'stillpost-push') for (const r of app.vault.relays) if (r.account) void syncRelay(r)
+  })
   tick()
   syncTimer = setInterval(tick, SYNC_INTERVAL_MS)
 }
@@ -1351,6 +1417,11 @@ async function handleItems(relay: Relay, id: Identity, items: FetchItem[]) {
       const msg = await core<Opened>('open_peer', { identity: id, item, prekeys: relay.account.prekeys, now: now() })
       // One-time prekey consumed: delete the private half (§13.2).
       relay.account.prekeys = relay.account.prekeys.filter((p) => p.ski !== msg.prekey_ski)
+      if (msg.content_type === CT_DEVICE_MIRROR) {
+        await applyMirror(relay, msg)
+        acks.push(msg.message_id)
+        continue
+      }
       const contact = upsertContact(relay, msg.sender_account_id, item.sender_root_spki, item.sender_username)
       await ingestProfile(relay, contact, item.sender_profile)
       if (msg.content_type === CT_GROUP_STATE || msg.content_type === CT_SENDER_KEY) {
@@ -1361,11 +1432,13 @@ async function handleItems(relay: Relay, id: Identity, items: FetchItem[]) {
       }
       const conv = conversationFor(relay.id, contact.accountId)
       if (!conv.messages.some((m) => m.id === msg.message_id)) {
-        conv.messages.push(await incomingMessage(relay, msg))
+        const stored = await incomingMessage(relay, msg)
+        conv.messages.push(stored)
         conv.messages.sort((a, b) => a.at - b.at)
         autoFetch(conv.id, msg.message_id)
         conv.updatedAt = Math.max(conv.updatedAt, msg.created_at)
         if (app.selectedConversation !== conv.id || document.hidden) conv.unread++
+        mirrorMessage(relay, contact.accountId, stored, { root: item.sender_root_spki, username: item.sender_username })
       }
       acks.push(msg.message_id)
     } catch {
@@ -1383,6 +1456,234 @@ async function handleItems(relay: Relay, id: Identity, items: FetchItem[]) {
   // Persist before acknowledging: the relay deletes on ack (§15.4).
   await persist()
   if (acks.length) await control(id, relay.info, relay.url, Op.ack, { message_ids: acks.filter(Boolean) })
+}
+
+// ---------------------------------------------------------------------------
+// Device mirror (§15.8): the account's devices keep each other current. The
+// relay queue is per device, so every registered device already gets its own
+// copy of every letter; what queues cannot do is carry history to a device
+// that paired later, or mark a letter sent on one device as sent on the
+// others. Mirrors cover both: state changes travel between sibling devices
+// as ordinary sealed letters the relay can't read.
+// ---------------------------------------------------------------------------
+
+const CT_DEVICE_MIRROR = 5
+const MIRROR_TTL = 7 * 86400
+const MIRROR_BATCH = 40
+const MIRROR_BACKFILL_CAP = 400
+const NO_CONVERSATION = '00'.repeat(48) // no real conversation ID is ever zero
+
+interface MirrorPayload {
+  kind: 'msg' | 'batch' | 'read' | 'sync-req'
+  conv?: string // contact account id the message belongs to
+  root?: string // that contact's root SPKI, so an unknown contact can be created
+  username?: string
+  message?: Partial<Message>
+  items?: { conv: string; root?: string; username?: string; message: Partial<Message> }[]
+  at?: number // read watermark
+  since?: number // sync-req: send everything after this
+}
+
+const siblingCache = new Map<string, { at: number; devices: Bundle['devices'] }>()
+const backfillDone = new Set<string>()
+
+/** This account's other devices on this relay, each with a fresh prekey. */
+async function siblings(relay: Relay, id: Identity): Promise<Bundle['devices']> {
+  const hit = siblingCache.get(relay.id)
+  if (hit && now() - hit.at < 15) return hit.devices
+  const b = await lookup(relay, addressOf(relay))
+  const devs = b.devices.filter((d) => d.device_id !== id.device_id && d.prekey_spki)
+  siblingCache.set(relay.id, { at: now(), devices: devs })
+  return devs
+}
+
+/** Shares a state change with the account's other devices. Best effort: a
+ * missed mirror costs at most a stale view, never a letter. */
+async function mirror(relay: Relay, payload: MirrorPayload) {
+  try {
+    const id = await identity()
+    const devs = await siblings(relay, id)
+    if (devs.length === 0) return
+    const body = toHex(new TextEncoder().encode(JSON.stringify(payload)))
+    const envelopes: string[] = []
+    for (const d of devs) {
+      const sealed = await core<{ envelope: string }>('seal_extension', {
+        identity: id,
+        to: { account_id: id.account_id, device_id: d.device_id, prekey_spki: d.prekey_spki, server_id: relay.id },
+        content_type: CT_DEVICE_MIRROR,
+        conversation_id: NO_CONVERSATION,
+        body,
+        now: now(),
+        ttl: MIRROR_TTL,
+      })
+      envelopes.push(sealed.envelope)
+    }
+    await control(id, relay.info, relay.url, Op.send, { envelopes })
+  } catch (e) {
+  }
+}
+
+/** The part of a message a sibling needs: content and facts, not outbox
+ * bookkeeping. Attachments travel by reference; the manifest carries the
+ * file key, so the sibling can fetch and decrypt the bytes itself. */
+function mirrorable(m: Message): Partial<Message> {
+  return {
+    id: m.id,
+    from: m.from,
+    sender: m.sender,
+    text: m.text,
+    at: m.at,
+    state: 'received',
+    attachment: m.attachment
+      ? { manifest: m.attachment.manifest, locations: m.attachment.locations, kind: m.attachment.kind, status: 'remote' }
+      : undefined,
+  }
+}
+
+function mirrorMessage(relay: Relay, conv: string, m: Message, who?: { root: string; username: string }) {
+  void mirror(relay, { kind: 'msg', conv, root: who?.root, username: who?.username, message: mirrorable(m) })
+}
+
+async function applyMirror(relay: Relay, msg: Opened) {
+  let p: MirrorPayload
+  try {
+    p = JSON.parse(new TextDecoder().decode(fromHex(msg.body!))) as MirrorPayload
+  } catch (e) {
+    return
+  }
+  const applyOne = (item: { conv: string; root?: string; username?: string; message: Partial<Message> }) => {
+    if (!item.conv || !item.message?.id || item.message.from === 'event') return
+    if (!app.vault.contacts[item.conv]) {
+      if (!item.root) return // cannot verify a contact we know nothing about
+      upsertContact(relay, item.conv, item.root, item.username ?? '')
+    }
+    const conv = conversationFor(relay.id, item.conv)
+    if (conv.messages.some((m) => m.id === item.message!.id)) return
+    const m: Message = {
+      id: item.message.id,
+      from: item.message.from === 'me' ? 'me' : 'them',
+      sender: item.message.sender,
+      text: item.message.text ?? '',
+      at: item.message.at ?? now(),
+      state: 'received',
+      attachment: item.message.attachment,
+    }
+    conv.messages.push(m)
+    conv.messages.sort((a, b) => a.at - b.at)
+    conv.updatedAt = Math.max(conv.updatedAt, m.at)
+    if (m.attachment) autoFetch(conv.id, m.id)
+    if (m.from === 'them' && (app.selectedConversation !== conv.id || document.hidden)) conv.unread++
+  }
+  if (p.kind === 'msg' && p.message) {
+    applyOne({ conv: p.conv!, root: p.root, username: p.username, message: p.message })
+  } else if (p.kind === 'batch' && p.items) {
+    for (const item of p.items) applyOne(item)
+  } else if (p.kind === 'read' && p.conv) {
+    const conv = app.vault.conversations[`${relay.id}:${p.conv}`]
+    const last = conv?.messages[conv.messages.length - 1]
+    if (conv && last && last.at <= (p.at ?? 0)) conv.unread = 0
+  } else if (p.kind === 'sync-req') {
+    void serveSyncReq(relay, p.since ?? 0)
+  }
+  await persist()
+}
+
+/** Answers a sibling's sync request with this device's letters since the
+ * given point, oldest first, in bounded batches. */
+async function serveSyncReq(relay: Relay, since: number) {
+  siblingCache.delete(relay.id)
+  const items: MirrorPayload['items'] = []
+  for (const conv of Object.values(app.vault.conversations)) {
+    if (conv.relayId !== relay.id) continue
+    const contact = app.vault.contacts[conv.contactId]
+    for (const m of conv.messages) {
+      if (m.at <= since || m.from === 'event' || m.id.startsWith('local-')) continue
+      if (items.length >= MIRROR_BACKFILL_CAP) return
+      items.push({
+        conv: conv.contactId,
+        root: contact?.rootSpki,
+        username: contact?.addresses[relay.id],
+        message: mirrorable(m),
+      })
+    }
+  }
+  items.sort((a, b) => (a.message.at ?? 0) - (b.message.at ?? 0))
+  for (let i = 0; i < items.length; i += MIRROR_BATCH) {
+    await mirror(relay, { kind: 'batch', items: items.slice(i, i + MIRROR_BATCH) })
+  }
+}
+
+/** Asks the account's other devices for everything this one lacks (§15.8).
+ * Runs once per relay per session, shortly after the first sync. */
+function requestBackfill(relay: Relay) {
+  const since = relay.account?.mirrorSince ?? 0
+  relay.account!.mirrorSince = now()
+  void persist()
+  void mirror(relay, { kind: 'sync-req', since })
+}
+
+// ---------------------------------------------------------------------------
+// Profile upkeep (§31.7): profiles travel with letters and lookups, but a
+// quiet contact would never be refreshed, and a device that paired later
+// would never see the profile a sibling published. A slow sweep closes both.
+// ---------------------------------------------------------------------------
+
+const PROFILE_SWEEP = 120 // seconds between sweeps per relay
+const profileSwept = new Map<string, number>()
+
+async function refreshProfiles(relay: Relay) {
+  const last = profileSwept.get(relay.id) ?? 0
+  if (now() - last < PROFILE_SWEEP) return
+  profileSwept.set(relay.id, now())
+  try {
+    const mine = await lookup(relay, addressOf(relay))
+    await adoptOwnProfile(relay, mine.profile)
+  } catch {
+    /* the next sweep tries again */
+  }
+  for (const c of Object.values(app.vault.contacts)) {
+    const address = c.addresses[relay.id]
+    if (!address) continue
+    try {
+      const b = await lookup(relay, `${address}@${relay.host}`)
+      await ingestProfile(relay, c, b.profile)
+    } catch (e) {
+      /* skip this contact until the next sweep */
+    }
+  }
+  await persist()
+}
+
+/** Adopts the account's published profile if a sibling published a newer
+ * one. Without this, two devices of one account publish colliding sequence
+ * numbers and overwrite each other. */
+async function adoptOwnProfile(relay: Relay, record?: string | null) {
+  if (!record || !relay.account || !app.vault.identity) return
+  let p: VerifiedProfile
+  try {
+    p = await core<VerifiedProfile>('verify_profile', { root_spki: app.vault.identity.root_spki, record })
+  } catch {
+    return
+  }
+  const prev = relay.account.profile
+  if (prev && prev.sequence >= p.sequence) return
+  const { avatar, ...text } = p.records as Record<string, string> & { avatar?: AvatarRef }
+  const view: ProfileView & { record: string } = { sequence: p.sequence, issuedAt: p.issued_at, text, avatar, record }
+  relay.account.profile = view
+  if (avatar) {
+    try {
+      const { avatar: hex } = await control<{ avatar: string }>(await identity(), relay.info, relay.url, Op.profileAvatar, {
+        account_id: app.vault.identity.account_id,
+        digest: avatar.digest,
+      })
+      const bytes = fromHex(hex)
+      if (bytes.length === avatar.length && MAGIC[avatar.media_type]?.(bytes) && (await core<string>('sha384', { data: hex })) === avatar.digest) {
+        view.avatarUrl = `data:${avatar.media_type};base64,${base64(bytes)}`
+      }
+    } catch {
+      /* the postmark stands in until the next sweep */
+    }
+  }
 }
 
 /** Call signalling (§16); implemented in calls.svelte.ts. */
@@ -1424,6 +1725,11 @@ export async function syncRelay(relay: Relay) {
     })
     relay.lastSync = now()
     relay.syncError = undefined
+    if (!backfillDone.has(relay.id)) {
+      backfillDone.add(relay.id)
+      requestBackfill(relay)
+    }
+    void refreshProfiles(relay)
   } catch (e) {
     relay.syncError = e instanceof Error ? e.message : String(e)
   } finally {

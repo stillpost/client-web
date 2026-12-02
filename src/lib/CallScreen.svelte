@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app, profileOf, contactAddress } from './app.svelte'
   import {
-    calls, accept, decline, hangup, toggleMute, toggleCamera, toggleNoise, peerName, participantName,
+    calls, accept, decline, hangup, toggleMute, toggleCamera, flipCamera, toggleNoise, peerName, participantName,
     canPresent, startPresenting, stopPresenting, type Participant,
   } from './calls.svelte'
   import Avatar from './Avatar.svelte'
@@ -49,6 +49,40 @@
   function stream(node: HTMLMediaElement, s: MediaStream | undefined) {
     node.srcObject = s ?? null
     return { update: (n: MediaStream | undefined) => (node.srcObject = n ?? null) }
+  }
+
+  /** More than one camera means the switch can do something. */
+  const twoCameras = $derived(
+    typeof navigator !== 'undefined' &&
+      c?.local?.getVideoTracks().length === 1 &&
+      navigator.mediaDevices?.enumerateDevices !== undefined,
+  )
+  let cameraCount = $state(2)
+  $effect(() => {
+    if (!c?.local?.getVideoTracks().length) return
+    navigator.mediaDevices
+      .enumerateDevices()
+      .then((ds) => (cameraCount = ds.filter((d) => d.kind === 'videoinput').length))
+      .catch(() => {})
+  })
+
+  /** Videos arrive in whatever shape the sender's camera is in. Watching
+   * the element's own resize event (fired when track dimensions change)
+   * lets the stage adapt: portrait calls letterbox, landscape ones fill. */
+  function fitVideo(node: HTMLVideoElement) {
+    const update = () => node.classList.toggle('tall', node.videoHeight > node.videoWidth)
+    node.addEventListener('resize', update)
+    node.addEventListener('loadedmetadata', update)
+    update()
+    return {
+      update() {
+        update()
+      },
+      destroy() {
+        node.removeEventListener('resize', update)
+        node.removeEventListener('loadedmetadata', update)
+      },
+    }
   }
 
   async function present() {
@@ -104,7 +138,7 @@
     <div class="stage">
       {#if spotlight}
         <!-- svelte-ignore a11y_media_has_caption -->
-        <video class="main" class:contain={spotlight.presenting} use:stream={spotlight.remote} autoplay playsinline muted></video>
+        <video class="main" class:contain={spotlight.presenting} use:fitVideo use:stream={spotlight.remote} autoplay playsinline muted></video>
         <div class="badge">
           {#if spotlight.presenting}
             <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><rect x="3" y="4.5" width="18" height="12" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="M9 20h6M12 16.5V20" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
@@ -207,6 +241,11 @@
           <button class="ctl" class:toggled={c.cameraOff} onclick={toggleCamera} aria-pressed={c.cameraOff} aria-label={c.cameraOff ? 'Turn camera on' : 'Turn camera off'}>
             <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="3" y="6.5" width="12.5" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="M16.5 10.5l4.5-3v9l-4.5-3z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />{#if c.cameraOff}<path d="M4 4l16 16" stroke="currentColor" stroke-width="2" stroke-linecap="round" />{/if}</svg>
           </button>
+          {#if cameraCount > 1}
+            <button class="ctl" onclick={flipCamera} aria-label="Switch camera" title="Switch between front and back camera">
+              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M8 4h8a3 3 0 013 3v2.5M16 20H8a3 3 0 01-3-3v-2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /><path d="M16.5 7l2.5 2.5L16.5 12M7.5 17L5 14.5 7.5 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            </button>
+          {/if}
         {/if}
         {#if canPresent()}
           <button class="ctl" class:present-on={c.presenting} onclick={present} aria-pressed={c.presenting}
@@ -260,6 +299,11 @@
     object-fit: contain;
     inset: 0 0 9rem;
     height: calc(100% - 9rem);
+  }
+  /* A portrait camera (phone held upright) must not be centre-cropped by
+   * a landscape window: letterbox it instead. */
+  .main.tall {
+    object-fit: contain;
   }
   .badge {
     position: relative;

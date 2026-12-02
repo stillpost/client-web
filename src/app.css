@@ -1,22 +1,32 @@
 @import '@fontsource-variable/schibsted-grotesk';
 
 :root {
-  /* Stillpost: ink on cool paper. Patina means verified; wax means caution. */
-  --fog: #e8ebe6;
-  --sheet: #f7f8f5;
+  /* Stillpost: ink on paper. Patina means verified; wax means caution.
+   * The paper runs warm — this is stationery, not a dashboard. */
+  --fog: #eae7dc;
+  --sheet: #f7f5ee;
   --ink: #1b1f3b;
   --ink-soft: #2b3058;
-  --graphite: #5b6170;
-  --rule: #d3d7d0;
+  --graphite: #6a675c;
+  --rule: #d8d4c6;
   /* Received letters: a surface one step off the conversation pane. */
-  --bubble: #e8ebe6;
-  --rule-strong: #b9beb6;
+  --bubble: #e7e4d9;
+  --rule-strong: #b9b4a2;
   --patina: #2e7a68;
   --patina-wash: #dcebe5;
   --wax: #a3243b;
   --wax-wash: #f3e1e3;
   --on-ink: #f2f3ee;
   --focus: #3d5a8a;
+  /* Airmail edging: the par-avion stripe, red and blue on paper. Used once,
+   * on the composer's top edge — the flap of the envelope being written. */
+  --airmail: repeating-linear-gradient(
+    -45deg,
+    #a3243b 0 7px,
+    #f7f5ee 7px 10px,
+    #3d5a8a 10px 17px,
+    #f7f5ee 17px 20px
+  );
 
   /* Postmark inks (identity colours), tuned per theme. */
   --pm-0: #1b1f3b;
@@ -28,7 +38,7 @@
 
   --font: 'Schibsted Grotesk Variable', system-ui, sans-serif;
   --mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
-  --code-bg: #f7f8f5;
+  --code-bg: #f2f0e7;
   --code-ink: #1b1f3b;
   /* Type scale (ratio ~1.25, base 15px) */
   --t-xs: 0.75rem;
@@ -48,7 +58,9 @@
   font-size: 15px;
   line-height: 1.5;
   color: var(--ink);
-  background: var(--fog);
+  background-color: var(--fog);
+  /* Paper grain: barely there, but it stops the surfaces reading as plastic. */
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.42 0 0 0 0 0.40 0 0 0 0 0.34 0 0 0 0.05 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -79,6 +91,15 @@
     --pm-5: #bea0ea;
     --code-bg: #0f1226;
     --code-ink: #e4e6ee;
+    /* At night the paper goes navy; the stripe keeps its colours but
+     * brightened so it still reads as airmail. */
+    --airmail: repeating-linear-gradient(
+      -45deg,
+      #e0687c 0 7px,
+      #191d36 7px 10px,
+      #93b2ec 10px 17px,
+      #191d36 17px 20px
+    );
     color-scheme: dark;
   }
 }

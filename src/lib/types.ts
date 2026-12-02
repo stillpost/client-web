@@ -36,6 +36,9 @@ export interface RelayInfo {
   descriptor: string
   /** Profile policy (§31.5). Absent on relays pinned before profiles. */
   profile_policy?: { any_key: boolean; keys: string[]; max_bytes: number }
+  /** Web-push VAPID public key (§15.7, base64url). Empty when the relay
+   * does not send wake-up pings. */
+  vapid_public_key?: string
 }
 
 /** Profile values (§31): text keys, plus the avatar commitment. */
@@ -74,6 +77,9 @@ export interface Relay {
     createdAt: number
     /** This account's published profile on this relay (§31). */
     profile?: ProfileView & { record: string }
+    /** Device mirror (§15.8): letters older than this were requested from
+     * a sibling device, so a later request doesn't ask for them again. */
+    mirrorSince?: number
   }
   lastSync?: number
   syncError?: string

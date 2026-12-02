@@ -37,13 +37,27 @@
   ]
   const profileLinks = $derived(linkDefs.filter((d) => profile?.text[d.key]).map((d) => ({ ...d, value: profile!.text[d.key] })))
 
-  // Group consecutive messages by day for date headings.
+  // Group consecutive messages by day for date headings, and by sender
+  // within a short window so runs from one person read as one block.
+  const GROUP_WINDOW = 5 * 60
   const days = $derived.by(() => {
-    const out: { label: string; items: typeof conv.messages }[] = []
+    type Item = { m: (typeof conv.messages)[number]; first: boolean; last: boolean }
+    const out: { label: string; items: Item[] }[] = []
+    let prev: (typeof conv.messages)[number] | null = null
     for (const m of conv.messages) {
       const label = dayLabel(m.at)
-      if (out.length === 0 || out[out.length - 1].label !== label) out.push({ label, items: [] })
-      out[out.length - 1].items.push(m)
+      let day = out[out.length - 1]
+      if (!day || day.label !== label) {
+        day = { label, items: [] }
+        out.push(day)
+        prev = null // a group never crosses midnight
+      }
+      const continues = !!(prev && prev.from === m.from && m.at - prev.at < GROUP_WINDOW)
+      // The previous message ends its run exactly when this one doesn't
+      // continue it.
+      if (day.items.length) day.items[day.items.length - 1].last = !continues
+      day.items.push({ m, first: !continues, last: true })
+      prev = m
     }
     return out
   })
@@ -137,7 +151,7 @@
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="scroll" bind:this={scroller} onclick={onMarkdownClick}>
     {#if conv.messages.length === 0}
-      <div class="first">
+      <div class="intro">
         <p>This conversation is end-to-end encrypted. Only {contact ? contactName(contact, conv.relayId) : 'they'} can open your letters.</p>
         {#if !verified}<button class="linkish" onclick={openVerify}>Compare safety codes first</button>{/if}
       </div>
@@ -145,31 +159,56 @@
     {#each days as day}
       <h3 class="day">{day.label}</h3>
       <ol class="messages">
-        {#each day.items as m (m.id)}
+        {#each day.items as it (it.m.id)}
+          {@const m = it.m}
           {#if m.from === 'event'}
             <li class="event"><span>{m.text} · {formatTime(m.at)}</span></li>
           {:else}
-          <li class="msg {m.from}" class:pending={m.state === 'sending'}>
-            {#if m.attachment}<AttachmentView a={m.attachment} convId={conv.id} msgId={m.id} mine={m.from === 'me'} />{/if}
-                {#if m.text || !m.attachment}<div class="bubble md">{@html renderMarkdown(m.text)}</div>{/if}
-            <div class="meta">
-              <span class="tabular">{formatTime(m.at)}</span>
-              {#if m.from === 'me' && m.state !== 'sent'}
-                <span class:problem={m.state === 'failed'} class:queued={m.state === 'waiting'}>{stateLabel[m.state]}</span>
+            <li class="msg {m.from}" class:pending={m.state === 'sending'} class:first={it.first} class:last={it.last}>
+              {#if m.from === 'them'}
+                <span class="ava" aria-hidden="true">
+                  {#if it.last}<Avatar id={conv.contactId} url={profile?.avatarUrl} size={26} />{/if}
+                </span>
               {/if}
-            </div>
-            {#if m.state === 'waiting'}
-              <div class="detail">
-                {m.detail ? `${m.detail} ` : ''}Stillpost will keep trying{m.nextTry ? `, next ${formatTime(m.nextTry)}` : ''}.
-                <button class="linkish" onclick={() => retry(conv.id, m.id)}>Try now</button>
+              <div class="stack">
+                {#if m.attachment}<AttachmentView a={m.attachment} convId={conv.id} msgId={m.id} mine={m.from === 'me'} />{/if}
+                {#if m.text || !m.attachment}
+                  <div class="bubble md">
+                    {@html renderMarkdown(m.text)}
+                    <span class="time tabular">
+                      {formatTime(m.at)}
+                      {#if m.from === 'me'}
+                        {#if m.state === 'sent'}
+                          <svg viewBox="0 0 16 16" width="12" height="12" aria-label="Sent"><path d="M3 8.5l3 3 7-8" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                        {:else if m.state === 'sending' || m.state === 'waiting'}
+                          <svg viewBox="0 0 16 16" width="12" height="12" aria-label="Sending"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.6" fill="none" /><path d="M8 5v3.5l2.4 1.6" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" /></svg>
+                        {:else if m.state === 'failed'}
+                          <svg viewBox="0 0 16 16" width="12" height="12" aria-label="Not sent"><path d="M8 3.5v5.5M8 12.2v.3" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+                        {/if}
+                      {/if}
+                    </span>
+                  </div>
+                {:else}
+                  <div class="meta">
+                    <span class="tabular">{formatTime(m.at)}</span>
+                    {#if m.from === 'me' && m.state !== 'sent'}
+                      <span class:problem={m.state === 'failed'} class:queued={m.state === 'waiting'}>{stateLabel[m.state]}</span>
+                    {/if}
+                  </div>
+                {/if}
+                {#if m.state === 'waiting'}
+                  <div class="detail">
+                    {m.detail ? `${m.detail} ` : ''}Stillpost will keep trying{m.nextTry ? `, next ${formatTime(m.nextTry)}` : ''}.
+                    <button class="linkish" onclick={() => retry(conv.id, m.id)}>Try now</button>
+                  </div>
+                {:else if m.detail && m.state === 'failed'}
+                  <div class="detail">
+                    {m.detail}
+                    <button class="linkish" onclick={() => retry(conv.id, m.id)}>Try again</button>
+                  </div>
+                {/if}
               </div>
-            {:else if m.detail && m.state === 'failed'}
-              <div class="detail">
-                {m.detail}
-                <button class="linkish" onclick={() => retry(conv.id, m.id)}>Try again</button>
-              </div>
-            {/if}
-          </li>
+            </li>
           {/if}
         {/each}
       </ol>
@@ -491,7 +530,7 @@
     padding: 1rem clamp(1rem, 4vw, 3rem) 1.5rem;
     min-height: 0;
   }
-  .first {
+  .intro {
     max-width: 26rem;
     margin: 3rem auto 1rem;
     text-align: center;
@@ -502,36 +541,83 @@
   }
   .day {
     margin: 1.4rem 0 0.8rem;
+    display: flex;
+    align-items: center;
+    gap: 0.9rem;
     text-align: center;
     font-size: var(--t-xs);
     font-weight: 600;
     color: var(--graphite);
   }
+  /* The date sits between two perforation lines, like the edge of a stamp. */
+  .day::before,
+  .day::after {
+    content: '';
+    flex: 1;
+    border-top: 2px dotted var(--rule-strong);
+  }
   .messages {
     list-style: none;
     margin: 0;
     padding: 0;
-    display: grid;
-    gap: 0.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
   }
   .msg {
-    display: grid;
-    max-width: min(34rem, 78%);
-    gap: 0.2rem;
+    display: flex;
+    align-items: flex-end;
+    gap: 0.45rem;
+    max-width: min(34rem, 82%);
+  }
+  .msg:not(.first) {
+    margin-top: -0.22rem; /* a run from one sender reads as one block */
   }
   .msg.me {
-    justify-self: end;
-    justify-items: end;
+    align-self: flex-end;
+    justify-content: flex-end;
   }
   .msg.them {
-    justify-self: start;
+    align-self: flex-start;
+  }
+  .ava {
+    flex: none;
+    width: 1.75rem;
+    align-self: flex-end;
+    display: grid;
+  }
+  .stack {
+    display: grid;
+    gap: 0.15rem;
+    min-width: 0;
+    max-width: 100%;
   }
   .bubble {
-    padding: 0.6rem 0.9rem;
+    position: relative;
+    padding: 0.55rem 0.9rem 1.25rem;
     border-radius: 16px;
     overflow-wrap: anywhere;
     line-height: 1.45;
     min-width: 0;
+  }
+  .bubble :global(> p:first-child) {
+    margin-top: 0;
+  }
+  .bubble :global(> p:last-child) {
+    margin-bottom: 0;
+  }
+  .time {
+    position: absolute;
+    right: 0.7rem;
+    bottom: 0.4rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    font-size: var(--t-xs);
+    opacity: 0.72;
+  }
+  .them .time {
+    color: var(--graphite);
   }
   .them .bubble {
     background: var(--bubble);
@@ -551,6 +637,9 @@
     font-size: var(--t-xs);
     color: var(--graphite);
     padding: 0 0.3rem;
+  }
+  .msg.me .meta {
+    justify-content: flex-end;
   }
   .problem {
     color: var(--wax);

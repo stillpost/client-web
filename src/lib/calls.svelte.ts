@@ -483,6 +483,37 @@ export function toggleCamera() {
   announceMedia()
 }
 
+/** Switches the camera on phones: front to back and back again. The fresh
+ * track replaces the old one in every sender; the SFrame transform belongs
+ * to the sender, so the stream stays encrypted without a renegotiation. */
+export async function flipCamera() {
+  const c = calls.current
+  const track = rawMedia?.getVideoTracks()[0]
+  if (!c?.local || !track) return
+  const next = track.getSettings().facingMode === 'environment' ? 'user' : 'environment'
+  let fresh: MediaStream
+  try {
+    fresh = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: next, width: { ideal: 1280 }, height: { ideal: 720 } },
+      audio: false,
+    })
+  } catch {
+    return // one camera, or the switch was refused: keep looking as we were
+  }
+  const nt = fresh.getVideoTracks()[0]
+  rawMedia!.removeTrack(track)
+  rawMedia!.addTrack(nt)
+  c.local.removeTrack(track)
+  c.local.addTrack(nt)
+  for (const l of legs.values()) {
+    for (const s of l.pc?.getSenders() ?? []) {
+      if (s.track?.kind === 'video') await s.replaceTrack(nt).catch(() => {})
+    }
+  }
+  track.stop()
+  announceMedia()
+}
+
 /** Closes one leg and destroys its keys. In a one-to-one call that ends the
  * call; in a group call the call goes on while anyone is left. */
 async function endLeg(leg: Leg, reason: string, notify: boolean) {
@@ -509,6 +540,7 @@ async function endLeg(leg: Leg, reason: string, notify: boolean) {
 async function teardown(reason: string) {
   const c = calls.current
   if (!c || c.status === 'ended') return
+  void closeCallNotifications(c.id)
   for (const l of [...legs.values()]) {
     if (l.timer) clearTimeout(l.timer)
     if (l.stats) clearInterval(l.stats)
@@ -609,6 +641,35 @@ function ring() {
     ringtone = { stop: () => (clearInterval(t), ctx.close()) }
   } catch {
     ringtone = null
+  }
+  // Ringing in a background tab is easy to miss: raise a system
+  // notification (with its own sound) until the call is dealt with.
+  const c = calls.current
+  if (c && document.hidden && 'serviceWorker' in navigator) {
+    const who = c.groupId
+      ? app.vault.groups[c.groupId]?.state.name ?? 'the group'
+      : contactName(app.vault.contacts[c.contactId], c.relayId) || strangerName(c.contactId)
+    void navigator.serviceWorker.ready
+      .then((reg) =>
+        reg.showNotification(`${c.video ? 'Video call' : 'Voice call'} · ${who}`, {
+          body: 'Open Stillpost to answer.',
+          tag: `call-${c.id}`,
+          icon: '/icons/icon-192.png',
+          badge: '/icons/icon-192.png',
+          data: { url: '/' },
+        }),
+      )
+      .catch(() => {})
+  }
+}
+
+/** Clears the incoming-call notification once the call is dealt with. */
+async function closeCallNotifications(callId: string) {
+  try {
+    const reg = await navigator.serviceWorker?.ready
+    for (const n of await reg.getNotifications({ tag: `call-${callId}` })) n.close()
+  } catch {
+    /* nothing to clear */
   }
 }
 
