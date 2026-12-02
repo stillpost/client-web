@@ -91,6 +91,8 @@ export interface Contact {
   rootSpki: string
   nickname?: string
   verifiedAt?: number
+  /** Note-to-self: this contact is the account's own key holder. */
+  self?: boolean
   /** Relay-scoped addresses: relay id -> username */
   addresses: Record<string, string>
   /** Set when an address we knew now resolves to a different account. */
@@ -124,6 +126,8 @@ export interface Message {
   state: MessageState
   detail?: string
   attachment?: AttachmentRef
+  /** Message id (hex) this letter quotes, when it is a reply. */
+  replyTo?: string
   /** Outbox (§15): automatic retries for transient failures. */
   attempts?: number
   nextTry?: number

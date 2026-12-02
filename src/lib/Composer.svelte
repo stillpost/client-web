@@ -10,12 +10,16 @@
     onFiles,
     onVoice,
     disabled = false,
+    reply = null,
+    onCancelReply,
   }: {
     placeholder: string
     onText: (text: string) => void
     onFiles: (files: File[], caption: string) => void
     onVoice: (blob: Blob) => void
     disabled?: boolean
+    reply?: { name: string; text: string } | null
+    onCancelReply?: () => void
   } = $props()
 
   let draft = $state('')
@@ -111,6 +115,13 @@
 
 <div class="wrap">
   {#if dragging}<div class="drop" aria-hidden="true">Drop to attach</div>{/if}
+  {#if reply}
+    <div class="replying">
+      <span class="r-name">Replying to {reply.name}</span>
+      <span class="r-text">{reply.text || '(attachment)'}</span>
+      {#if onCancelReply}<button type="button" class="x" onclick={onCancelReply} aria-label="Cancel reply">×</button>{/if}
+    </div>
+  {/if}
   {#if staged.length}
     <ul class="staged" aria-label="Files to send">
       {#each staged as s, i (s.file)}
@@ -184,6 +195,47 @@
     font-size: var(--t-lg);
     font-weight: 650;
     pointer-events: none;
+  }
+  /* The letter being replied to, above the input. */
+  .replying {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    margin: 0 0.9rem 0.5rem;
+    padding: 0.4rem 0.7rem;
+    border-left: 3px solid var(--patina);
+    border-radius: 6px;
+    background: var(--fog);
+    min-width: 0;
+  }
+  .r-name {
+    font-size: var(--t-xs);
+    font-weight: 650;
+    color: var(--patina);
+    white-space: nowrap;
+  }
+  .r-text {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--t-xs);
+    color: var(--graphite);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .replying .x {
+    border: none;
+    background: none;
+    font-size: 1.1rem;
+    line-height: 1;
+    color: var(--graphite);
+    cursor: pointer;
+    padding: 0.1rem 0.35rem;
+    border-radius: 6px;
+  }
+  .replying .x:hover {
+    color: var(--ink);
+    background: var(--sheet);
   }
   .staged {
     list-style: none;
