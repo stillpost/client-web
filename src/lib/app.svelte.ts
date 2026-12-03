@@ -776,16 +776,27 @@ async function sendReadReceipt(c: Conversation) {
  * sealed to every active device of the contact. Never stored, never
  * mirrored, never retried: the next event supersedes it. */
 async function signalTo(relay: Relay, contact: Contact, contentType: number, bodyHex: string, ttl: number) {
+  await revisionTo(relay, contact, contentType, bodyHex, ttl, false)
+}
+
+/** Seals a revision letter (edit, retract — and the ephemeral signals,
+ * which are just revisions with no memory) to the contact's devices and,
+ * for durable revisions, to this account's other devices so every screen
+ * converges. Revisions are idempotent by target, so a redelivered copy
+ * applies to nothing. */
+async function revisionTo(relay: Relay, contact: Contact, contentType: number, bodyHex: string, ttl: number, includeSiblings: boolean) {
   const id = await identity()
   const username = contact.addresses[relay.id]
   const b = await lookup(relay, `${username}@${relay.host}`)
   if (b.account_id !== contact.accountId) return
   const convId = await core<string>('conversation_id', { a: myAccount(), b: contact.accountId })
+  const targets = b.devices.filter((d) => d.prekey_spki).map((d) => ({ account_id: b.account_id, device_id: d.device_id, prekey_spki: d.prekey_spki, server_id: relay.id }))
+  if (includeSiblings) for (const d of await siblings(relay, id)) targets.push({ account_id: id.account_id, device_id: d.device_id, prekey_spki: d.prekey_spki, server_id: relay.id })
   const envelopes: string[] = []
-  for (const d of b.devices.filter((d) => d.prekey_spki)) {
+  for (const to of targets) {
     const sealed = await core<{ envelope: string }>('seal_extension', {
       identity: id,
-      to: { account_id: b.account_id, device_id: d.device_id, prekey_spki: d.prekey_spki, server_id: relay.id },
+      to,
       content_type: contentType,
       conversation_id: convId,
       body: bodyHex,
@@ -798,6 +809,146 @@ async function signalTo(relay: Relay, contact: Contact, contentType: number, bod
   const res = await control<{ results: { status_name: string }[] }>(id, relay.info, relay.url, Op.send, { envelopes })
   if (import.meta.env.DEV && res.results.some((r) => r.status_name !== 'OK')) {
     console.error('[stillpost] signal refused:', res.results.map((r) => r.status_name).join(','))
+  }
+}
+
+/** Edits a sent letter: new text to everyone it reached, author-only by
+ * construction — the receiver checks the editor against the letter. */
+export async function sendEdit(convId: string, messageId: string, text: string) {
+  const conv = app.vault.conversations[convId]
+  const relay = relayById(conv?.relayId ?? null)
+  const contact = conv && app.vault.contacts[conv.contactId]
+  const target = conv?.messages.find((m) => m.id === messageId)
+  if (!conv || !relay?.account || !contact || !target || target.from !== 'me' || target.retracted) return
+  const body = text.trim()
+  if (!body) return
+  // Deterministic CBOR: {0: bstr(16) id, 1: text}.
+  const idBytes = fromHex(messageId)
+  const tBytes = new TextEncoder().encode(body)
+  const textHeader = tBytes.length < 24 ? 1 : 2 // 0x60|n, or 0x78 + len
+  const raw = new Uint8Array(4 + idBytes.length + 1 + textHeader + tBytes.length)
+  let o = 0
+  raw[o++] = 0xa2; raw[o++] = 0x00; raw[o++] = 0x58; raw[o++] = idBytes.length
+  raw.set(idBytes, o); o += idBytes.length
+  raw[o++] = 0x01
+  if (tBytes.length < 24) {
+    raw[o++] = 0x60 | tBytes.length
+  } else {
+    raw[o++] = 0x78; raw[o++] = tBytes.length
+  }
+  raw.set(tBytes, o)
+  target.text = body
+  target.editedAt = now()
+  await persist()
+  try {
+    await revisionTo(relay, contact, CT_EDIT, toHex(raw), MESSAGE_TTL, true)
+  } catch {
+    // Advisory: the next edit or a fresh device sync converges the text.
+  }
+}
+
+/** Withdraws a sent letter everywhere it was delivered. */
+export async function sendRetract(convId: string, messageId: string) {
+  const conv = app.vault.conversations[convId]
+  const relay = relayById(conv?.relayId ?? null)
+  const contact = conv && app.vault.contacts[conv.contactId]
+  const target = conv?.messages.find((m) => m.id === messageId)
+  if (!conv || !relay?.account || !contact || !target || target.from !== 'me' || target.retracted) return
+  const idBytes = fromHex(messageId)
+  const raw = new Uint8Array(4 + idBytes.length)
+  raw[0] = 0xa1; raw[1] = 0x00; raw[2] = 0x58; raw[3] = idBytes.length
+  raw.set(idBytes, 4)
+  target.retracted = true
+  target.text = ''
+  await persist()
+  try {
+    await revisionTo(relay, contact, CT_RETRACT, toHex(raw), MESSAGE_TTL, true)
+  } catch {
+    // Advisory: receivers that missed it keep the letter until it expires.
+  }
+}
+
+/** Applies a peer's (or this account's other device's) edit or retraction
+ * to a letter this device holds. The editor must be the letter's author:
+ * my letters may only be revised by my own account, theirs by theirs. */
+function applyRevision(relay: Relay, senderAccountId: string, msg: Opened) {
+  if (!msg.body || msg.body.length < 8) return
+  try {
+    const raw = fromHex(msg.body)
+    if (raw[0] !== 0xa1 && raw[0] !== 0xa2) return
+    const readBstr = (o: number): { id: string; next: number } | null => {
+      if (raw[o] !== 0x58) return null
+      const n = raw[o + 1]
+      if (o + 2 + n > raw.length) return null
+      return { id: toHex(raw.slice(o + 2, o + 2 + n)), next: o + 2 + n }
+    }
+    if (raw[1] !== 0x00) return // key 0: target id
+    const first = readBstr(2)
+    if (!first) return
+    // The revision body names no conversation, and a copy sealed to this
+    // account's other devices arrives with our own account as the sender,
+    // so look for the target by its globally unique id.
+    let target: Message | undefined
+    for (const conv of Object.values(app.vault.conversations)) {
+      const t = conv.messages.find((m) => m.id === first.id)
+      if (t) { target = t; break }
+    }
+    if (!target) return
+    const mine = senderAccountId === myAccount()
+    if ((target.from === 'me') !== mine) return // not the author
+    if (msg.content_type === CT_RETRACT) {
+      target.retracted = true
+      target.text = ''
+    } else {
+      if (raw[first.next] !== 0x01) return // key 1: text (major 3)
+      const tb = readText(raw, first.next + 1)
+      if (!tb) return
+      target.text = tb
+      target.editedAt = now()
+    }
+    void persist()
+  } catch {
+    // Malformed revisions are ignored.
+  }
+}
+
+function readText(raw: Uint8Array, o: number): string | null {
+  const major = raw[o] >> 5
+  if (major !== 3) return null
+  const info = raw[o] & 0x1f
+  let len = -1
+  let start = o + 1
+  if (info < 24) len = info
+  else if (info === 24 && raw[o + 1] < 24) { len = raw[o + 1]; start = o + 2 }
+  else if (info === 25) { len = (raw[o + 1] << 8) | raw[o + 2]; start = o + 3 }
+  else if (info === 26) { len = raw[o + 1] * 0x1000000 + (raw[o + 2] << 16) + (raw[o + 3] << 8) + raw[o + 4]; start = o + 5 }
+  if (len < 0 || start + len > raw.length) return null
+  return new TextDecoder().decode(raw.slice(start, start + len))
+}
+
+/** Copies a letter into another conversation and sends it fresh. */
+export async function forwardMessage(fromConvId: string, messageId: string, toConvId: string) {
+  const from = app.vault.conversations[fromConvId]
+  const m = from?.messages.find((x) => x.id === messageId)
+  const to = app.vault.conversations[toConvId]
+  if (!m || !to || toConvId === fromConvId || m.retracted) return
+  const copy: Message = {
+    id: `local-${crypto.randomUUID()}`,
+    from: 'me',
+    sender: myAccount(),
+    text: m.text,
+    at: now(),
+    state: 'sending',
+    attachment: m.attachment ? { ...m.attachment, status: 'uploading', progress: 0, uploaded: {} } : undefined,
+  }
+  to.messages.push(copy)
+  to.updatedAt = copy.at
+  await persist()
+  if (to.groupId) await sendGroup(toConvId, copy.text, copy)
+  else {
+    const relay = relayById(to.relayId)
+    const contact = app.vault.contacts[to.contactId]
+    if (relay && contact) await deliver(relay, contact, copy)
   }
 }
 
@@ -956,6 +1107,10 @@ const CT_SENDER_KEY = 65
 const CT_TYPING = 6
 /** Read receipt: the highest message id the sender has seen. */
 const CT_READ = 7
+/** Edit: {0: message id, 1: text}. Author only. */
+const CT_EDIT = 8
+/** Retract: {0: message id}. Author only. */
+const CT_RETRACT = 9
 const ROTATE_AFTER_MESSAGES = 1000
 const ROTATE_AFTER_SEC = 7 * 86400
 const HELD_TTL_SEC = 7 * 86400
@@ -1622,6 +1777,11 @@ async function handleItems(relay: Relay, id: Identity, items: FetchItem[]) {
       }
       if (msg.content_type === CT_READ) {
         applyReadReceipt(relay, contact, msg)
+        acks.push(msg.message_id)
+        continue
+      }
+      if (msg.content_type === CT_EDIT || msg.content_type === CT_RETRACT) {
+        applyRevision(relay, msg.sender_account_id, msg)
         acks.push(msg.message_id)
         continue
       }

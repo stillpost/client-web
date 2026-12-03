@@ -1,6 +1,16 @@
 {
-  "version": "0.2.2",
+  "version": "0.2.3",
   "entries": [
+    {
+      "version": "0.2.3",
+      "date": "2026-12-03",
+      "items": [
+        "Edit a sent letter: fix a typo, everyone sees the new text.",
+        "Withdraw a sent letter: it disappears everywhere it was delivered.",
+        "Forward a letter — text or attachment — to any conversation.",
+        "Search your letters from the sidebar."
+      ]
+    },
     {
       "version": "0.2.2",
       "date": "2026-12-03",
