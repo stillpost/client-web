@@ -6,6 +6,7 @@
   import Fingerprint from './Fingerprint.svelte'
   import { RelayError } from './relay'
   import { renderSVG } from 'uqr'
+  import { parsePairPayload } from './qrscan'
 
   let {
     onDone,
@@ -33,7 +34,7 @@
   let shown = $state<PairingStart | null>(null)
   let showLeft = $state(600)
   /** The QR payload: this app's origin, the relay, and the code. */
-  const showLink = $derived(shown ? `${location.origin}/#pair=${encodeURIComponent(host.trim())}&code=${shown.code}` : '')
+  const showLink = $derived(shown ? `stillpost://pair?host=${encodeURIComponent(host.trim())}&code=${shown.code}` : '')
   let showStop = false
 
   // QR scanning is best-effort: only offered where BarcodeDetector exists.
@@ -72,10 +73,10 @@
           const found = await det.detect(video)
           const raw = found[0]?.rawValue as string | undefined
           if (raw) {
-            const m = /#pair=([^&]*)&code=([^&\s]+)/.exec(raw)
-            if (m) {
-              host = decodeURIComponent(m[1])
-              code = decodeURIComponent(m[2])
+            const parsed = parsePairPayload(raw)
+            if (parsed) {
+              host = parsed.host
+              code = parsed.code
               stopCamera()
               await probe_()
               return
