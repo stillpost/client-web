@@ -36,6 +36,12 @@
   // crash there.
   let menu = $state<{ x: number; y: number; id: string } | null>(null)
   let menuOpen = $state(false)
+  // Selection mode: tap toggles, the header bar acts on everything picked.
+  let selMode = $state(false)
+  let selIds = $state<string[]>([])
+  let pressTimer: ReturnType<typeof setTimeout> | undefined
+  const selAll = $derived(selIds.map((id) => conv.messages.find((m) => m.id === id)).filter((m): m is Message => !!m && !m.retracted))
+  const selAllMine = $derived(selAll.length > 0 && selAll.every((m) => m.from === 'me'))
   let reply = $state<Message | null>(null)
   let editing = $state<Message | null>(null)
   let forwarding = $state<Message | null>(null)
@@ -54,6 +60,28 @@
     return () => clearInterval(t)
   })
   const typingNow = $derived(!!contact && isTyping(contact.accountId) && typingClock >= 0)
+
+  function toggleSel(id: string) {
+    selIds = selIds.includes(id) ? selIds.filter((x) => x !== id) : [...selIds, id]
+    if (selIds.length === 0) selMode = false
+  }
+  function exitSel() {
+    selMode = false
+    selIds = []
+  }
+  async function selDelete() {
+    for (const id of selIds) await deleteMessageLocally(conv.id, id)
+    exitSel()
+  }
+  function selWithdraw() {
+    for (const id of selIds) void sendRetract(conv.id, id)
+    exitSel()
+  }
+  function selCopy() {
+    const text = selAll.filter((m) => m.text).map((m) => m.text).join('\n\n')
+    void navigator.clipboard.writeText(text)
+    exitSel()
+  }
 
   // Links from the profile (§31.5). Built only from validated values and
   // opened only when the user clicks.
@@ -215,6 +243,15 @@
     </button>
   </header>
 
+  {#if selMode}
+    <div class="selbar" role="toolbar" aria-label="Selected letters">
+      <button class="icon-btn" onclick={exitSel} aria-label="Cancel selection">✕</button>
+      <span class="sel-count">{selIds.length} selected</span>
+      <button class="btn quiet small-btn" onclick={selCopy} disabled={!selAll.some((m) => m.text)}>Copy</button>
+      <button class="btn quiet small-btn" onclick={selDelete}>Delete for me</button>
+      {#if selAllMine}<button class="btn danger small-btn" onclick={selWithdraw}>Withdraw</button>{/if}
+    </div>
+  {/if}
   {#if callError}
     <p class="banner" role="alert">{callError}</p>
   {/if}
@@ -244,9 +281,25 @@
           {#if m.from === 'event'}
             <li class="event"><span>{m.text} · {formatTime(m.at)}</span></li>
           {:else}
-            <li class="msg {m.from}" class:pending={m.state === 'sending'} class:first={it.first} class:last={it.last}
+            <li class="msg {m.from}" class:pending={m.state === 'sending'} class:first={it.first} class:last={it.last} class:picked={selMode && selIds.includes(m.id)}
               id="m-{m.id}"
               oncontextmenu={(e) => { e.preventDefault(); menu = { x: e.clientX, y: e.clientY, id: m.id }; menuOpen = true }}
+              ontouchstart={(e) => {
+                if (e.touches.length !== 1) return
+                const x = e.touches[0].clientX, y = e.touches[0].clientY, id = m.id
+                pressTimer = setTimeout(() => {
+                  if (selMode) return
+                  if (navigator.vibrate) navigator.vibrate(10)
+                  menu = { x, y, id }
+                  menuOpen = true
+                }, 480)
+              }}
+              ontouchmove={() => clearTimeout(pressTimer)}
+              ontouchend={(e) => {
+                clearTimeout(pressTimer)
+                if (selMode) { e.preventDefault(); toggleSel(m.id) }
+              }}
+              onclick={(e) => { if (selMode) { e.preventDefault(); e.stopPropagation(); toggleSel(m.id) } }}
             >
               {#if m.from === 'them'}
                 <span class="ava" aria-hidden="true">
@@ -336,6 +389,7 @@
       { sep: true },
       { label: 'Reply', run: () => { if (target) reply = target } },
       { label: 'Copy text', run: () => void navigator.clipboard.writeText(target?.text ?? '') },
+      { label: 'Select', run: () => { if (target) { selMode = true; selIds = [target.id] } } },
       { label: 'Forward', run: () => { if (target && !target.retracted) { forwarding = target; fwdDialog?.showModal() } } },
       ...(target?.from === 'me' && !target.retracted && !target.attachment
         ? [{ label: 'Edit', run: () => { if (target) editing = target } }]
@@ -741,6 +795,29 @@
     align-items: flex-end;
     gap: 0.45rem;
     max-width: min(34rem, 82%);
+    /* Long-press belongs to the context menu, not the text layer. On
+       touch, selecting a letter means selecting the letter; copying is a
+       menu action. */
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+  .msg.picked .bubble {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  .selbar {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.4rem 0.75rem;
+    border-bottom: 1px solid var(--rule);
+    background: var(--surface);
+  }
+  .sel-count {
+    flex: 1;
+    font-size: var(--t-sm);
+    font-weight: 600;
   }
   .msg:not(.first) {
     margin-top: -0.22rem; /* a run from one sender reads as one block */
