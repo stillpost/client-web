@@ -437,25 +437,29 @@
       </div>
       {#if relay.account}
         {@const mine = relay.account.profile}
-        <div class="me">
-          <Avatar id={app.vault.identity?.account_id ?? ''} url={mine?.avatarUrl} size={48} stamp={false} />
-          <div class="me-text">
-            <p class="me-name">{mine?.text.name ?? 'No public profile'}</p>
-            <p class="muted small">{mine ? 'Visible to anyone who looks you up here' : 'You appear as your address only'}</p>
+        <section class="set-sec">
+          <h3 class="set-title">Profile</h3>
+          <div class="me">
+            <Avatar id={app.vault.identity?.account_id ?? ''} url={mine?.avatarUrl} size={48} stamp={false} />
+            <div class="me-text">
+              <p class="me-name">{mine?.text.name ?? 'No public profile'}</p>
+              <p class="muted small">{mine ? 'Visible to anyone who looks you up here' : 'You appear as your address only'}</p>
+            </div>
+            <button class="btn quiet small-btn" onclick={editProfile}>{mine ? 'Edit' : 'Set up'}</button>
           </div>
-          <button class="btn quiet small-btn" onclick={editProfile}>{mine ? 'Edit' : 'Set up'}</button>
-        </div>
-        <div>
+        </section>
+        <section class="set-sec">
+          <h3 class="set-title">Account</h3>
           <p class="label">Your address</p>
           <button class="mine" onclick={copyAddress}><span>{addressOf(relay)}</span><span class="copy">{copied ? 'Copied' : 'Copy'}</span></button>
-        </div>
-        <div>
-          <p class="label">Devices</p>
+        </section>
+        <section class="set-sec">
+          <h3 class="set-title">Devices</h3>
           <button class="btn quiet" onclick={openAddDevice}>Add a device…</button>
           <p class="muted small">Pair another phone or computer with this account. The account keys travel to it end-to-end; the relay can't read them.</p>
-        </div>
-        <div>
-          <p class="label">Sticker packs</p>
+        </section>
+        <section class="set-sec">
+          <h3 class="set-title">Stickers &amp; emoji</h3>
           {#if app.vault.packs.length}
             {#each app.vault.packs as pack (pack.id)}
               <div class="pack-row">
@@ -477,9 +481,9 @@
             <button class="btn" disabled={!packName.trim() || !packPicked.length || packBusy}>{packBusy ? 'Uploading…' : 'Create pack'}</button>
           </form>
           {#if packError}<p class="error" role="alert">{packError}</p>{/if}
-        </div>
-        <div>
-          <p class="label">Notifications</p>
+        </section>
+        <section class="set-sec">
+          <h3 class="set-title">Notifications</h3>
           {#if push === 'unsupported'}
             <p class="muted small">This browser or relay can't deliver wake-up pings. Letters still arrive whenever Stillpost is open.</p>
           {:else}
@@ -489,67 +493,73 @@
             <p class="muted small">The relay pings this device when mail is waiting. The ping says nothing about who wrote or what.</p>
           {/if}
           {#if pushError}<p class="error" role="alert">{pushError}</p>{/if}
-        </div>
-        <div>
-          <p class="label">Preferences</p>
+        </section>
+        <section class="set-sec">
+          <h3 class="set-title">Preferences</h3>
           <label class="pref">
             <input type="checkbox" checked={shrinkPhotos} onchange={(e) => setShrinkPhotos(e.currentTarget.checked)} />
             <span>Shrink photos before sending</span>
           </label>
           <p class="muted small">Photos are downscaled and re-encoded on this device before upload, typically 3-10× smaller. Screenshots and small images pass through untouched. You can still choose per photo in the composer.</p>
-        </div>
-        <dl class="facts">
-          <div><dt>One-time keys ready</dt><dd class="tabular">{relay.account.prekeys.length}</dd></div>
-          <div><dt>Running</dt><dd class="tabular">{APP_VERSION}</dd></div>
-          <div><dt>Last checked</dt><dd>{relay.lastSync ? formatWhen(relay.lastSync, true) : 'Not yet'}</dd></div>
-          {#if relay.rejected}<div><dt>Discarded letters</dt><dd class="tabular warn">{relay.rejected} failed verification</dd></div>{/if}
-        </dl>
-      {/if}
-      {#if relay.syncError}<p class="error">{relay.syncError}</p>{/if}
-      <div>
-        <p class="label">Relay fingerprint</p>
-        <Fingerprint hex={relay.info.root_fingerprint} />
-      </div>
-      <div class="row">
-        <button class="btn quiet" onclick={() => relayDialog?.close()}>Close</button>
-        {#if !confirmErase}
-          <button class="btn danger" onclick={() => (confirmErase = true)}>Remove relay…</button>
-        {:else}
-          <button class="btn danger" onclick={async () => { relayDialog?.close(); await removeRelay(relay.id) }}>Remove relay and its letters</button>
-        {/if}
-      </div>
-      <details class="backup">
-        <summary>Backup</summary>
-        <p class="muted small">
-          Export this account — its keys, contacts, and letter history — encrypted under a passphrase. Keep the file
-          somewhere safe and the passphrase somewhere safer: without both, the backup is unreadable. Attachments are
-          not included; letters keep their text, and files still on the relay re-download after a restore.
-        </p>
-        <div class="backup-grid">
-          <div>
-            <p class="label">Export</p>
-            <input class="field" type="password" bind:value={backupPass} placeholder="Passphrase" autocomplete="new-password" />
-            <input class="field" type="password" bind:value={backupPass2} placeholder="Repeat passphrase" autocomplete="new-password" />
-            <button class="btn quiet" disabled={backupBusy} onclick={downloadBackup}>{backupBusy ? 'Encrypting…' : 'Download backup'}</button>
+        </section>
+        <section class="set-sec">
+          <h3 class="set-title">Backup</h3>
+          <p class="muted small">
+            Export this account — its keys, contacts, and letter history — encrypted under a passphrase. Keep the file
+            somewhere safe and the passphrase somewhere safer: without both, the backup is unreadable. Attachments are
+            not included; letters keep their text, and files still on the relay re-download after a restore.
+          </p>
+          <div class="backup-grid">
+            <div>
+              <p class="label">Export</p>
+              <input class="field" type="password" bind:value={backupPass} placeholder="Passphrase" autocomplete="new-password" />
+              <input class="field" type="password" bind:value={backupPass2} placeholder="Repeat passphrase" autocomplete="new-password" />
+              <button class="btn quiet" disabled={backupBusy} onclick={downloadBackup}>{backupBusy ? 'Encrypting…' : 'Download backup'}</button>
+            </div>
+            <div>
+              <p class="label">Restore</p>
+              <input class="visually-hidden" type="file" accept="application/json,.json" bind:this={backupInput} onchange={(e) => (backupFile = e.currentTarget.files?.[0] ?? null)} />
+              <button class="btn quiet small-btn" onclick={() => backupInput?.click()}>{backupFile ? backupFile.name : 'Choose backup file'}</button>
+              <input class="field" type="password" bind:value={backupPass} placeholder="Backup passphrase" autocomplete="off" />
+              {#if backupFile}
+                <p class="muted small">Restoring replaces everything on this device with the backup's contents.</p>
+                <button class="btn danger" disabled={backupBusy} onclick={restoreBackup}>{backupBusy ? 'Restoring…' : 'Restore and reload'}</button>
+              {/if}
+            </div>
           </div>
-          <div>
-            <p class="label">Restore</p>
-            <input class="visually-hidden" type="file" accept="application/json,.json" bind:this={backupInput} onchange={(e) => (backupFile = e.currentTarget.files?.[0] ?? null)} />
-            <button class="btn quiet small-btn" onclick={() => backupInput?.click()}>{backupFile ? backupFile.name : 'Choose backup file'}</button>
-            <input class="field" type="password" bind:value={backupPass} placeholder="Backup passphrase" autocomplete="off" />
-            {#if backupFile}
-              <p class="muted small">Restoring replaces everything on this device with the backup's contents.</p>
-              <button class="btn danger" disabled={backupBusy} onclick={restoreBackup}>{backupBusy ? 'Restoring…' : 'Restore and reload'}</button>
+          {#if backupError}<p class="error" role="alert">{backupError}</p>{/if}
+        </section>
+        <section class="set-sec">
+          <h3 class="set-title">Relay</h3>
+          <p class="label">Fingerprint</p>
+          <Fingerprint hex={relay.info.root_fingerprint} />
+          <dl class="facts">
+            <div><dt>One-time keys ready</dt><dd class="tabular">{relay.account.prekeys.length}</dd></div>
+            <div><dt>Running</dt><dd class="tabular">{APP_VERSION}</dd></div>
+            <div><dt>Last checked</dt><dd>{relay.lastSync ? formatWhen(relay.lastSync, true) : 'Not yet'}</dd></div>
+            {#if relay.rejected}<div><dt>Discarded letters</dt><dd class="tabular warn">{relay.rejected} failed verification</dd></div>{/if}
+          </dl>
+        </section>
+        {#if relay.syncError}<p class="error">{relay.syncError}</p>{/if}
+        <section class="set-sec danger-zone">
+          <h3 class="set-title">Danger zone</h3>
+          <div class="row">
+            {#if !confirmErase}
+              <button class="btn danger" onclick={() => (confirmErase = true)}>Remove relay…</button>
+            {:else}
+              <button class="btn danger" onclick={async () => { relayDialog?.close(); await removeRelay(relay.id) }}>Remove relay and its letters</button>
             {/if}
           </div>
-        </div>
-        {#if backupError}<p class="error" role="alert">{backupError}</p>{/if}
-      </details>
-      <details class="erase">
-        <summary>Erase this device</summary>
-        <p class="muted small">Deletes every key, relay, and letter stored in this browser. Without a backup, the accounts can't be recovered.</p>
-        <button class="btn danger" onclick={eraseEverything}>Erase everything on this device</button>
-      </details>
+          <details class="erase">
+            <summary>Erase this device</summary>
+            <p class="muted small">Deletes every key, relay, and letter stored in this browser. Without a backup, the accounts can't be recovered.</p>
+            <button class="btn danger" onclick={eraseEverything}>Erase everything on this device</button>
+          </details>
+        </section>
+      {/if}
+      <div class="row">
+        <button class="btn quiet" onclick={() => relayDialog?.close()}>Close</button>
+      </div>
     </div>
   {/if}
 </dialog>
@@ -1037,6 +1047,32 @@
   .erase[open] {
     display: grid;
     gap: 0.6rem;
+  }
+  .set-sec {
+    padding: 0.9rem 0;
+    border-bottom: 1px solid var(--rule);
+    display: grid;
+    gap: 0.55rem;
+  }
+  .set-sec:first-of-type {
+    padding-top: 0.2rem;
+  }
+  .set-sec:last-of-type {
+    border-bottom: none;
+  }
+  .set-title {
+    margin: 0;
+    font-size: var(--t-xs);
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--graphite);
+  }
+  .danger-zone .set-title {
+    color: var(--wax);
+  }
+  .danger-zone .erase {
+    margin-top: 0.2rem;
   }
 
   /* Narrow screens: rail across the top, one pane at a time. */
