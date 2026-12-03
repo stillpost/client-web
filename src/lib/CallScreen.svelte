@@ -2,8 +2,10 @@
   import { app, profileOf, contactAddress } from './app.svelte'
   import {
     calls, accept, decline, hangup, toggleMute, toggleCamera, flipCamera, toggleNoise, peerName, participantName,
-    canPresent, startPresenting, stopPresenting, type Participant,
+    canPresent, startPresenting, stopPresenting, listAudioDevices, pickMic, audioRoute, supportsOutputPick,
+    type Participant,
   } from './calls.svelte'
+  import ContextMenu from './ContextMenu.svelte'
   import Avatar from './Avatar.svelte'
   import GroupMark from './GroupMark.svelte'
   import Postmark from './Postmark.svelte'
@@ -14,10 +16,45 @@
   const verified = $derived(!!contact?.verifiedAt)
   let clock = $state(Date.now())
   let presentError = $state('')
+  let audioMenu = $state<{ x: number; y: number } | null>(null)
+  let audioMenuOpen = $state(false)
+  let devices = $state<{ outputs: MediaDeviceInfo[]; mics: MediaDeviceInfo[] }>({ outputs: [], mics: [] })
   $effect(() => {
     const t = setInterval(() => (clock = Date.now()), 500)
     return () => clearInterval(t)
   })
+  // Route every remote-audio element to the chosen output device.
+  let audioBox = $state<HTMLDivElement>()
+  $effect(() => {
+    if (!audioBox || !audioRoute.outputId) return
+    for (const el of audioBox.querySelectorAll('audio')) (el as HTMLAudioElement).setSinkId(audioRoute.outputId).catch(() => {})
+  })
+  async function openAudioMenu(e: MouseEvent) {
+    devices = await listAudioDevices()
+    audioMenu = { x: e.clientX, y: e.clientY }
+    audioMenuOpen = true
+  }
+  const devName = (d: MediaDeviceInfo) => d.label || (d.kind === 'audiooutput' ? 'Speaker' : 'Microphone')
+  type MenuItem = import('./ContextMenu.svelte').MenuItem
+  function audioItems(): MenuItem[] {
+    const items: MenuItem[] = []
+    if (supportsOutputPick() && devices.outputs.length) {
+      items.push({ label: 'Sound output', run: () => {} })
+      items.push({ label: (audioRoute.outputId ? '' : '✓ ') + 'System default', run: () => (audioRoute.outputId = '') })
+      for (const d of devices.outputs) {
+        if (d.deviceId === 'default') continue
+        items.push({ label: (audioRoute.outputId === d.deviceId ? '✓ ' : '') + devName(d), run: () => (audioRoute.outputId = d.deviceId) })
+      }
+      items.push({ sep: true })
+    }
+    items.push({ label: 'Microphone', run: () => {} })
+    items.push({ label: (audioRoute.micId ? '' : '✓ ') + 'System default', run: () => void pickMic('') })
+    for (const d of devices.mics) {
+      if (d.deviceId === 'default' || d.deviceId === 'communications') continue
+      items.push({ label: (audioRoute.micId === d.deviceId ? '✓ ' : '') + devName(d), run: () => void pickMic(d.deviceId) })
+    }
+    return items
+  }
   const elapsed = $derived(c?.startedAt ? Math.max(0, Math.floor((clock - c.startedAt) / 1000)) : 0)
   const clockText = $derived(`${Math.floor(elapsed / 60)}:${(elapsed % 60).toString().padStart(2, '0')}`)
 
@@ -253,16 +290,25 @@
             <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="3" y="4.5" width="18" height="12" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="M9 20h6M12 16.5V20" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />{#if c.presenting}<path d="M9.5 8l5 5M14.5 8l-5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />{:else}<path d="M12 13.5V8m-2.5 2.3L12 7.8l2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />{/if}</svg>
           </button>
         {/if}
+        <button class="ctl" onclick={openAudioMenu} aria-label="Audio output and microphone" title="Sound output and microphone">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 9v6M8 6v12M12 3.5v17M16 6v12M20 9v6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
+        </button>
         <button class="ctl end" onclick={() => hangup()} aria-label={c.groupId ? 'Leave call' : 'End call'}>
           <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M3 14.5c5-4.6 13-4.6 18 0l-2.3 2.6-3.6-1.6v-2.4c-2-.6-4.2-.6-6.2 0v2.4L5.3 17z" fill="currentColor" /></svg>
         </button>
       {/if}
     </div>
 
-    {#each people as p (p.leg)}
-      {#if p.remote}<audio use:stream={p.remote} autoplay></audio>{/if}
-    {/each}
+    <div bind:this={audioBox}>
+      {#each people as p (p.leg)}
+        {#if p.remote}<audio use:stream={p.remote} autoplay></audio>{/if}
+      {/each}
+    </div>
   </div>
+
+  {#if audioMenuOpen && audioMenu}
+    <ContextMenu x={audioMenu.x} y={audioMenu.y} onClose={() => (audioMenuOpen = false)} items={audioItems()} />
+  {/if}
 {/if}
 
 <style>
