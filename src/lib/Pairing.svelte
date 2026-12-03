@@ -6,7 +6,7 @@
   import Fingerprint from './Fingerprint.svelte'
   import { RelayError } from './relay'
   import { renderSVG } from 'uqr'
-  import { parsePairPayload } from './qrscan'
+  import { parsePairPayload, scanQr } from './qrscan'
 
   let {
     onDone,
@@ -37,65 +37,43 @@
   const showLink = $derived(shown ? `stillpost://pair?host=${encodeURIComponent(host.trim())}&code=${shown.code}` : '')
   let showStop = false
 
-  // QR scanning is best-effort: only offered where BarcodeDetector exists.
-  let canScan = $state(false)
+  // QR scanning through the shared helper: BarcodeDetector where the
+  // browser offers it, jsQR frame-decoding everywhere else — so any
+  // client's stillpost:// QR scans on any engine.
   let scanning = $state(false)
   let scanError = $state('')
   let video = $state<HTMLVideoElement>()
-  let stream: MediaStream | null = null
 
   onMount(() => {
-    canScan = 'BarcodeDetector' in window
     if (seed) void probe_() // arriving from a scanned or opened link
-    return () => stopCamera()
+    return () => (scanning = false)
   })
-
-  function stopCamera() {
-    stream?.getTracks().forEach((t) => t.stop())
-    stream = null
-    scanning = false
-  }
 
   async function startScan() {
     scanError = ''
+    if (!video) return
+    scanning = true
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
-      scanning = true
-      await new Promise((r) => setTimeout(r, 50)) // let the <video> mount
-      if (video) {
-        video.srcObject = stream
-        await video.play()
+      const raw = await scanQr(video, (r) => parsePairPayload(r) !== null, () => !scanning)
+      const parsed = parsePairPayload(raw)
+      if (parsed) {
+        host = parsed.host
+        code = parsed.code
+        await probe_()
+      } else {
+        scanError = 'That QR is not a Stillpost pairing code.'
       }
-      const det = new (window as any).BarcodeDetector({ formats: ['qr_code'] })
-      const tick = async () => {
-        if (!scanning || !video) return
-        try {
-          const found = await det.detect(video)
-          const raw = found[0]?.rawValue as string | undefined
-          if (raw) {
-            const parsed = parsePairPayload(raw)
-            if (parsed) {
-              host = parsed.host
-              code = parsed.code
-              stopCamera()
-              await probe_()
-              return
-            }
-          }
-        } catch {
-          /* transient decoder hiccups are normal between frames */
-        }
-        setTimeout(tick, 250)
-      }
-      void tick()
     } catch (e) {
-      stopCamera()
-      scanError = e instanceof Error && e.name === 'NotAllowedError' ? 'Camera access was declined.' : 'No camera available on this device.'
+      if (!(e instanceof Error && e.message === 'cancelled')) {
+        scanError = e instanceof Error ? e.message : String(e)
+      }
+    } finally {
+      scanning = false
     }
   }
 
   function cancelScan() {
-    stopCamera()
+    scanning = false
   }
 
   async function showCode() {
@@ -225,7 +203,7 @@
         {#if error}<p class="error" role="alert">{error}</p>{/if}
         <div class="actions">
           <button class="btn" disabled={busy || !host.trim() || !code.trim()}>{busy ? status : 'Continue'}</button>
-          {#if canScan && !busy}
+          {#if !busy}
             <button type="button" class="btn quiet" onclick={startScan}>Scan a QR code</button>
           {/if}
           <button type="button" class="btn quiet" onclick={showCode}>Show a code instead</button>
