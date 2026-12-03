@@ -156,6 +156,12 @@ export interface Conversation {
   messages: Message[]
   unread: number
   updatedAt: number
+  /** Unix time the conversation was pinned; pinned chats float to the
+   * top of the list, newest first within the pinned block. */
+  pinned?: number
+  /** Unix time the conversation was archived. Archived conversations
+   * leave the main list; a new incoming letter unarchives them. */
+  archivedAt?: number
 }
 
 // ---------------------------------------------------------------------------

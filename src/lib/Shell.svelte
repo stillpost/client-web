@@ -17,6 +17,7 @@
   import CallScreen from './CallScreen.svelte'
   import { plainPreview } from './markdown'
   import { formatWhen } from './time'
+  import { now } from './core'
 
   let addDialog = $state<HTMLDialogElement>()
   let relayDialog = $state<HTMLDialogElement>()
@@ -121,10 +122,14 @@
   let pushError = $state('')
 
   const relay = $derived(relayById(app.selectedRelay))
+  let showArchived = $state(false)
+  const archivedCount = $derived(
+    Object.values(app.vault.conversations).filter((c) => c.relayId === app.selectedRelay && c.archivedAt).length,
+  )
   const conversations = $derived(
     Object.values(app.vault.conversations)
-      .filter((c) => c.relayId === app.selectedRelay)
-      .sort((a, b) => b.updatedAt - a.updatedAt),
+      .filter((c) => c.relayId === app.selectedRelay && (!!c.archivedAt === showArchived))
+      .sort((a, b) => (b.pinned ?? 0) - (a.pinned ?? 0) || b.updatedAt - a.updatedAt),
   )
   const open = $derived(app.selectedConversation ? app.vault.conversations[app.selectedConversation] : null)
   let query = $state('')
@@ -346,9 +351,18 @@
           {#if toBusy}<p class="muted small">Looking up keys…</p>{/if}
         </form>
 
-        {#if conversations.length > 0}
+        {#if conversations.length > 0 && !showArchived}
           <label class="visually-hidden" for="conv-search">Search letters</label>
           <input id="conv-search" class="field search" type="search" bind:value={query} placeholder="Search letters" autocomplete="off" />
+        {/if}
+
+        {#if archivedCount > 0 || showArchived}
+          <button class="archived-row" onclick={() => (showArchived = !showArchived)}>
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="1.7" /><path d="M5.5 8.5v9a2 2 0 002 2h9a2 2 0 002-2v-9" fill="none" stroke="currentColor" stroke-width="1.7" /><path d="M10 12.5h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg>
+            <span>{showArchived ? 'Back to letters' : 'Archived'}</span>
+            {#if archivedCount && !showArchived}<span class="arch-count tabular">{archivedCount}</span>{/if}
+            {#if showArchived}<span class="arch-count tabular">{conversations.length}</span>{/if}
+          </button>
         {/if}
 
         {#if results}
@@ -704,14 +718,21 @@
   <ContextMenu
     x={cm.x}
     y={cm.y}
-    items={conv && !conv.groupId
+    items={conv
       ? [
           { label: 'Open', run: () => (app.selectedConversation = conv.id) },
           ...(conv.unread ? [{ label: 'Mark as read', run: () => markRead(conv.id) }] : []),
           { sep: true },
+          conv.pinned
+            ? { label: 'Unpin', run: () => { delete conv.pinned } }
+            : { label: 'Pin to top', run: () => { conv.pinned = now() } },
+          conv.archivedAt
+            ? { label: 'Unarchive', run: () => { delete conv.archivedAt } }
+            : { label: 'Archive', run: () => { conv.archivedAt = now(); if (app.selectedConversation === conv.id) app.selectedConversation = null } },
+          { sep: true },
           { label: 'Delete conversation', danger: true, run: () => void deleteConversation(conv.id) },
         ]
-      : [{ label: 'Open', run: () => (app.selectedConversation = conv.id) }]}
+      : []}
     onClose={() => (convMenuOpen = false)}
   />
 {/if}
