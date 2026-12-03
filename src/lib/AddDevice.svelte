@@ -24,6 +24,9 @@
 
   type Phase = 'opening' | 'waiting' | 'request' | 'approving' | 'added' | 'failed' | 'scanmode'
   let phase = $state<Phase>('opening')
+  // True when the code on screen is one the NEW device generated and we
+  // adopted: the next move is theirs (confirm there), not a scan here.
+  let adopted = $state(false)
   let error = $state('')
   let start = $state<PairingStart | null>(null)
   let qr = $state('')
@@ -63,6 +66,7 @@
   async function open() {
     error = ''
     try {
+      adopted = false
       start = await pairingStart()
       await pairingOpen(relayId, start.secret, start.beacon_key)
       left = 600
@@ -131,6 +135,7 @@
       start = { secret: key.secret, code: key.code, beacon_key: key.beacon_key }
       await pairingOpen(target.id, start.secret, start.beacon_key)
       left = 600
+      adopted = true
       phase = 'waiting'
       void poll()
     } catch (e) {
@@ -219,8 +224,13 @@
 
     {#if phase === 'waiting' || phase === 'request' || phase === 'approving'}
       <p class="muted small">
-        On the other device, open <b>{location.host}</b> and enter this code — or scan the QR with its camera. The code
-        works for <span class="tabular">{mmss}</span>.
+        {#if adopted}
+          Waiting for the new device to confirm the join on its screen. When it does, an <b>Approve</b> button appears
+          here. The code works for <span class="tabular">{mmss}</span>.
+        {:else}
+          On the other device, open <b>{location.host}</b> and enter this code — or scan the QR with its camera. The code
+          works for <span class="tabular">{mmss}</span>.
+        {/if}
       </p>
       <div class="code-card">
         <div class="qr" aria-label="Pairing QR code">{@html qr}</div>
