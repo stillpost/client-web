@@ -201,8 +201,13 @@
     pushError = ''
   }
 
+  // Settings: a category list beside a pane (Element-style). Null means
+  // "show the list" on narrow screens; the pane falls back to Profile.
+  let setCat = $state<string | null>(null)
+  const cat = $derived(setCat ?? 'profile')
   function openRelayDetails() {
     void refreshPush()
+    setCat = null
     relayDialog?.showModal()
   }
 
@@ -308,6 +313,9 @@
             {:else if relay.account}Relay details
             {:else}No account yet{/if}
           </span>
+        </button>
+        <button class="icon-btn gear" onclick={openRelayDetails} aria-label="Settings" title="Settings">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.7" /><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M5.9 5.9l1.6 1.6M16.5 16.5l1.6 1.6M18.1 5.9l-1.6 1.6M7.5 16.5l-1.6 1.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg>
         </button>
       </header>
 
@@ -424,141 +432,172 @@
   </div>
 </dialog>
 
-<dialog bind:this={relayDialog} onclose={() => (confirmErase = false)}>
+<dialog class="set-dlg" bind:this={relayDialog} onclose={() => (confirmErase = false)}>
   {#if relay}
-    <div class="dialog-body details">
-      <div class="identity">
-        <Postmark id={relay.id} size={56} />
-        <div>
-          <h2>{relay.host}</h2>
-          <p class="muted small">Trusted {formatWhen(relay.trustedAt, true)}</p>
-        </div>
-        <button class="sheet-x" aria-label="Close settings" onclick={() => relayDialog?.close()}>✕</button>
-      </div>
-      {#if relay.account}
-        {@const mine = relay.account.profile}
-        <section class="set-sec">
-          <h3 class="set-title">Profile</h3>
-          <div class="me">
-            <Avatar id={app.vault.identity?.account_id ?? ''} url={mine?.avatarUrl} size={48} stamp={false} />
-            <div class="me-text">
-              <p class="me-name">{mine?.text.name ?? 'No public profile'}</p>
-              <p class="muted small">{mine ? 'Visible to anyone who looks you up here' : 'You appear as your address only'}</p>
-            </div>
-            <button class="btn quiet small-btn" onclick={editProfile}>{mine ? 'Edit' : 'Set up'}</button>
+    <div class="dialog-body settings" class:showing-pane={setCat !== null}>
+      <aside class="set-nav">
+        <div class="identity">
+          <Postmark id={relay.id} size={44} />
+          <div>
+            <h2>{relay.host}</h2>
+            <p class="muted small">Trusted {formatWhen(relay.trustedAt, true)}</p>
           </div>
-        </section>
-        <section class="set-sec">
-          <h3 class="set-title">Account</h3>
-          <p class="label">Your address</p>
-          <button class="mine" onclick={copyAddress}><span>{addressOf(relay)}</span><span class="copy">{copied ? 'Copied' : 'Copy'}</span></button>
-        </section>
-        <section class="set-sec">
-          <h3 class="set-title">Devices</h3>
-          <button class="btn quiet" onclick={openAddDevice}>Add a device…</button>
-          <p class="muted small">Pair another phone or computer with this account. The account keys travel to it end-to-end; the relay can't read them.</p>
-        </section>
-        <section class="set-sec">
-          <h3 class="set-title">Stickers &amp; emoji</h3>
-          {#if app.vault.packs.length}
-            {#each app.vault.packs as pack (pack.id)}
-              <div class="pack-row">
-                <span>{pack.name} <span class="muted small">· {pack.items.length} item{pack.items.length === 1 ? '' : 's'}</span></span>
-                <button class="btn quiet small-btn" onclick={() => deletePack(pack.id)}>Delete</button>
-              </div>
-            {/each}
-          {:else}
-            <p class="muted small">No packs yet. A pack is a set of stickers or custom emoji you share through letters; the images ride the same encrypted attachment path as everything else.</p>
-          {/if}
-          <form class="pack-form" onsubmit={(e) => { e.preventDefault(); void makePack() }}>
-            <input class="field" bind:value={packName} placeholder="Pack name" maxlength="24" />
-            <select class="field" bind:value={packRole}>
-              <option value="sticker">Stickers</option>
-              <option value="emoji">Emoji</option>
-            </select>
-            <input class="visually-hidden" type="file" accept="image/*" multiple bind:this={packFiles} onchange={(e) => { packPicked = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = '' }} />
-            <button type="button" class="btn quiet" onclick={() => packFiles?.click()}>{packPicked.length ? `${packPicked.length} image${packPicked.length === 1 ? '' : 's'}` : 'Choose images'}</button>
-            <button class="btn" disabled={!packName.trim() || !packPicked.length || packBusy}>{packBusy ? 'Uploading…' : 'Create pack'}</button>
-          </form>
-          {#if packError}<p class="error" role="alert">{packError}</p>{/if}
-        </section>
-        <section class="set-sec">
-          <h3 class="set-title">Notifications</h3>
-          {#if push === 'unsupported'}
-            <p class="muted small">This browser or relay can't deliver wake-up pings. Letters still arrive whenever Stillpost is open.</p>
-          {:else}
-            <button class="btn quiet" disabled={pushBusy} onclick={togglePush}>
-              {push === 'on' ? 'Turn off notifications' : push === 'denied' ? 'Notifications blocked in the browser' : 'Turn on notifications'}
+          <button class="sheet-x" aria-label="Close settings" onclick={() => relayDialog?.close()}>✕</button>
+        </div>
+        {#if relay.account}
+          <nav class="set-list" aria-label="Settings sections">
+            <button class="set-item" class:on={cat === 'profile'} onclick={() => (setCat = 'profile')}>
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="8" r="3.4" fill="none" stroke="currentColor" stroke-width="1.7" /><path d="M5 19c.8-3.6 3.6-5.4 7-5.4s6.2 1.8 7 5.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg>
+              Profile
             </button>
-            <p class="muted small">The relay pings this device when mail is waiting. The ping says nothing about who wrote or what.</p>
-          {/if}
-          {#if pushError}<p class="error" role="alert">{pushError}</p>{/if}
-        </section>
-        <section class="set-sec">
-          <h3 class="set-title">Preferences</h3>
-          <label class="pref">
-            <input type="checkbox" checked={shrinkPhotos} onchange={(e) => setShrinkPhotos(e.currentTarget.checked)} />
-            <span>Shrink photos before sending</span>
-          </label>
-          <p class="muted small">Photos are downscaled and re-encoded on this device before upload, typically 3-10× smaller. Screenshots and small images pass through untouched. You can still choose per photo in the composer.</p>
-        </section>
-        <section class="set-sec">
-          <h3 class="set-title">Backup</h3>
-          <p class="muted small">
-            Export this account — its keys, contacts, and letter history — encrypted under a passphrase. Keep the file
-            somewhere safe and the passphrase somewhere safer: without both, the backup is unreadable. Attachments are
-            not included; letters keep their text, and files still on the relay re-download after a restore.
-          </p>
-          <div class="backup-grid">
-            <div>
-              <p class="label">Export</p>
-              <input class="field" type="password" bind:value={backupPass} placeholder="Passphrase" autocomplete="new-password" />
-              <input class="field" type="password" bind:value={backupPass2} placeholder="Repeat passphrase" autocomplete="new-password" />
-              <button class="btn quiet" disabled={backupBusy} onclick={downloadBackup}>{backupBusy ? 'Encrypting…' : 'Download backup'}</button>
+            <button class="set-item" class:on={cat === 'devices'} onclick={() => (setCat = 'devices')}>
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="3" y="5" width="13" height="9.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7" /><path d="M7 18h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /><rect x="16.5" y="9" width="4.5" height="9" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.7" /></svg>
+              Devices
+            </button>
+            <button class="set-item" class:on={cat === 'notifications'} onclick={() => (setCat = 'notifications')}>
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 16v-5a6 6 0 0112 0v5l1.6 2.4H4.4z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" /><path d="M10 21h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg>
+              Notifications
+            </button>
+            <button class="set-item" class:on={cat === 'stickers'} onclick={() => (setCat = 'stickers')}>
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.7" /><path d="M8.5 14.5c.9 1.2 2.1 1.8 3.5 1.8s2.6-.6 3.5-1.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /><circle cx="9" cy="10" r="1" fill="currentColor" /><circle cx="15" cy="10" r="1" fill="currentColor" /></svg>
+              Stickers &amp; emoji
+            </button>
+            <button class="set-item" class:on={cat === 'preferences'} onclick={() => (setCat = 'preferences')}>
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 8h10M18 8h2M4 16h2M10 16h10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /><circle cx="16" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.7" /><circle cx="8" cy="16" r="2" fill="none" stroke="currentColor" stroke-width="1.7" /></svg>
+              Preferences
+            </button>
+            <button class="set-item" class:on={cat === 'backup'} onclick={() => (setCat = 'backup')}>
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 4v10m0 0l-3.5-3.5M12 14l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /><path d="M5 17.5V19a1.5 1.5 0 001.5 1.5h11A1.5 1.5 0 0019 19v-1.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg>
+              Backup
+            </button>
+            <button class="set-item" class:on={cat === 'relay'} onclick={() => (setCat = 'relay')}>
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="4" y="4.5" width="16" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7" /><rect x="4" y="13.5" width="16" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7" /><circle cx="7.5" cy="7.5" r="0.9" fill="currentColor" /><circle cx="7.5" cy="16.5" r="0.9" fill="currentColor" /></svg>
+              Relay
+            </button>
+            <button class="set-item danger" class:on={cat === 'danger'} onclick={() => (setCat = 'danger')}>
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 4L2.8 20h18.4z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" /><path d="M12 10.5v4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /><circle cx="12" cy="17.2" r="0.9" fill="currentColor" /></svg>
+              Danger zone
+            </button>
+          </nav>
+        {/if}
+      </aside>
+      <div class="set-pane">
+        <button class="set-back" onclick={() => (setCat = null)}>
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M15 5l-7 7 7 7" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" /></svg>
+          Settings
+        </button>
+        {#if relay.account}
+          {@const mine = relay.account.profile}
+          {#if cat === 'profile'}
+            <h3 class="set-title">Profile</h3>
+            <div class="me">
+              <Avatar id={app.vault.identity?.account_id ?? ''} url={mine?.avatarUrl} size={48} stamp={false} />
+              <div class="me-text">
+                <p class="me-name">{mine?.text.name ?? 'No public profile'}</p>
+                <p class="muted small">{mine ? 'Visible to anyone who looks you up here' : 'You appear as your address only'}</p>
+              </div>
+              <button class="btn quiet small-btn" onclick={editProfile}>{mine ? 'Edit' : 'Set up'}</button>
             </div>
-            <div>
-              <p class="label">Restore</p>
-              <input class="visually-hidden" type="file" accept="application/json,.json" bind:this={backupInput} onchange={(e) => (backupFile = e.currentTarget.files?.[0] ?? null)} />
-              <button class="btn quiet small-btn" onclick={() => backupInput?.click()}>{backupFile ? backupFile.name : 'Choose backup file'}</button>
-              <input class="field" type="password" bind:value={backupPass} placeholder="Backup passphrase" autocomplete="off" />
-              {#if backupFile}
-                <p class="muted small">Restoring replaces everything on this device with the backup's contents.</p>
-                <button class="btn danger" disabled={backupBusy} onclick={restoreBackup}>{backupBusy ? 'Restoring…' : 'Restore and reload'}</button>
+            <p class="label">Your address</p>
+            <button class="mine" onclick={copyAddress}><span>{addressOf(relay)}</span><span class="copy">{copied ? 'Copied' : 'Copy'}</span></button>
+          {:else if cat === 'devices'}
+            <h3 class="set-title">Devices</h3>
+            <button class="btn quiet" onclick={openAddDevice}>Add a device…</button>
+            <p class="muted small">Pair another phone or computer with this account. The account keys travel to it end-to-end; the relay can't read them.</p>
+          {:else if cat === 'notifications'}
+            <h3 class="set-title">Notifications</h3>
+            {#if push === 'unsupported'}
+              <p class="muted small">This browser or relay can't deliver wake-up pings. Letters still arrive whenever Stillpost is open.</p>
+            {:else}
+              <button class="btn quiet" disabled={pushBusy} onclick={togglePush}>
+                {push === 'on' ? 'Turn off notifications' : push === 'denied' ? 'Notifications blocked in the browser' : 'Turn on notifications'}
+              </button>
+              <p class="muted small">The relay pings this device when mail is waiting. The ping says nothing about who wrote or what.</p>
+            {/if}
+            {#if pushError}<p class="error" role="alert">{pushError}</p>{/if}
+          {:else if cat === 'stickers'}
+            <h3 class="set-title">Stickers &amp; emoji</h3>
+            {#if app.vault.packs.length}
+              {#each app.vault.packs as pack (pack.id)}
+                <div class="pack-row">
+                  <span>{pack.name} <span class="muted small">· {pack.items.length} item{pack.items.length === 1 ? '' : 's'}</span></span>
+                  <button class="btn quiet small-btn" onclick={() => deletePack(pack.id)}>Delete</button>
+                </div>
+              {/each}
+            {:else}
+              <p class="muted small">No packs yet. A pack is a set of stickers or custom emoji you share through letters; the images ride the same encrypted attachment path as everything else.</p>
+            {/if}
+            <form class="pack-form" onsubmit={(e) => { e.preventDefault(); void makePack() }}>
+              <input class="field" bind:value={packName} placeholder="Pack name" maxlength="24" />
+              <select class="field" bind:value={packRole}>
+                <option value="sticker">Stickers</option>
+                <option value="emoji">Emoji</option>
+              </select>
+              <input class="visually-hidden" type="file" accept="image/*" multiple bind:this={packFiles} onchange={(e) => { packPicked = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = '' }} />
+              <button type="button" class="btn quiet" onclick={() => packFiles?.click()}>{packPicked.length ? `${packPicked.length} image${packPicked.length === 1 ? '' : 's'}` : 'Choose images'}</button>
+              <button class="btn" disabled={!packName.trim() || !packPicked.length || packBusy}>{packBusy ? 'Uploading…' : 'Create pack'}</button>
+            </form>
+            {#if packError}<p class="error" role="alert">{packError}</p>{/if}
+          {:else if cat === 'preferences'}
+            <h3 class="set-title">Preferences</h3>
+            <label class="pref">
+              <input type="checkbox" checked={shrinkPhotos} onchange={(e) => setShrinkPhotos(e.currentTarget.checked)} />
+              <span>Shrink photos before sending</span>
+            </label>
+            <p class="muted small">Photos are downscaled and re-encoded on this device before upload, typically 3-10× smaller. Screenshots and small images pass through untouched. You can still choose per photo in the composer.</p>
+          {:else if cat === 'backup'}
+            <h3 class="set-title">Backup</h3>
+            <p class="muted small">
+              Export this account — its keys, contacts, and letter history — encrypted under a passphrase. Keep the file
+              somewhere safe and the passphrase somewhere safer: without both, the backup is unreadable. Attachments are
+              not included; letters keep their text, and files still on the relay re-download after a restore.
+            </p>
+            <div class="backup-grid">
+              <div>
+                <p class="label">Export</p>
+                <input class="field" type="password" bind:value={backupPass} placeholder="Passphrase" autocomplete="new-password" />
+                <input class="field" type="password" bind:value={backupPass2} placeholder="Repeat passphrase" autocomplete="new-password" />
+                <button class="btn quiet" disabled={backupBusy} onclick={downloadBackup}>{backupBusy ? 'Encrypting…' : 'Download backup'}</button>
+              </div>
+              <div>
+                <p class="label">Restore</p>
+                <input class="visually-hidden" type="file" accept="application/json,.json" bind:this={backupInput} onchange={(e) => (backupFile = e.currentTarget.files?.[0] ?? null)} />
+                <button class="btn quiet small-btn" onclick={() => backupInput?.click()}>{backupFile ? backupFile.name : 'Choose backup file'}</button>
+                <input class="field" type="password" bind:value={backupPass} placeholder="Backup passphrase" autocomplete="off" />
+                {#if backupFile}
+                  <p class="muted small">Restoring replaces everything on this device with the backup's contents.</p>
+                  <button class="btn danger" disabled={backupBusy} onclick={restoreBackup}>{backupBusy ? 'Restoring…' : 'Restore and reload'}</button>
+                {/if}
+              </div>
+            </div>
+            {#if backupError}<p class="error" role="alert">{backupError}</p>{/if}
+          {:else if cat === 'relay'}
+            <h3 class="set-title">Relay</h3>
+            <p class="label">Fingerprint</p>
+            <Fingerprint hex={relay.info.root_fingerprint} />
+            <dl class="facts">
+              <div><dt>One-time keys ready</dt><dd class="tabular">{relay.account.prekeys.length}</dd></div>
+              <div><dt>Running</dt><dd class="tabular">{APP_VERSION}</dd></div>
+              <div><dt>Last checked</dt><dd>{relay.lastSync ? formatWhen(relay.lastSync, true) : 'Not yet'}</dd></div>
+              {#if relay.rejected}<div><dt>Discarded letters</dt><dd class="tabular warn">{relay.rejected} failed verification</dd></div>{/if}
+            </dl>
+            {#if relay.syncError}<p class="error">{relay.syncError}</p>{/if}
+          {:else if cat === 'danger'}
+            <h3 class="set-title danger-title">Danger zone</h3>
+            <div class="row">
+              {#if !confirmErase}
+                <button class="btn danger" onclick={() => (confirmErase = true)}>Remove relay…</button>
+              {:else}
+                <button class="btn danger" onclick={async () => { relayDialog?.close(); await removeRelay(relay.id) }}>Remove relay and its letters</button>
               {/if}
             </div>
-          </div>
-          {#if backupError}<p class="error" role="alert">{backupError}</p>{/if}
-        </section>
-        <section class="set-sec">
-          <h3 class="set-title">Relay</h3>
-          <p class="label">Fingerprint</p>
-          <Fingerprint hex={relay.info.root_fingerprint} />
-          <dl class="facts">
-            <div><dt>One-time keys ready</dt><dd class="tabular">{relay.account.prekeys.length}</dd></div>
-            <div><dt>Running</dt><dd class="tabular">{APP_VERSION}</dd></div>
-            <div><dt>Last checked</dt><dd>{relay.lastSync ? formatWhen(relay.lastSync, true) : 'Not yet'}</dd></div>
-            {#if relay.rejected}<div><dt>Discarded letters</dt><dd class="tabular warn">{relay.rejected} failed verification</dd></div>{/if}
-          </dl>
-        </section>
-        {#if relay.syncError}<p class="error">{relay.syncError}</p>{/if}
-        <section class="set-sec danger-zone">
-          <h3 class="set-title">Danger zone</h3>
-          <div class="row">
-            {#if !confirmErase}
-              <button class="btn danger" onclick={() => (confirmErase = true)}>Remove relay…</button>
-            {:else}
-              <button class="btn danger" onclick={async () => { relayDialog?.close(); await removeRelay(relay.id) }}>Remove relay and its letters</button>
-            {/if}
-          </div>
-          <details class="erase">
-            <summary>Erase this device</summary>
-            <p class="muted small">Deletes every key, relay, and letter stored in this browser. Without a backup, the accounts can't be recovered.</p>
-            <button class="btn danger" onclick={eraseEverything}>Erase everything on this device</button>
-          </details>
-        </section>
-      {/if}
-      <div class="row">
-        <button class="btn quiet" onclick={() => relayDialog?.close()}>Close</button>
+            <details class="erase">
+              <summary>Erase this device</summary>
+              <p class="muted small">Deletes every key, relay, and letter stored in this browser. Without a backup, the accounts can't be recovered.</p>
+              <button class="btn danger" onclick={eraseEverything}>Erase everything on this device</button>
+            </details>
+          {/if}
+        {/if}
       </div>
     </div>
   {/if}
@@ -709,6 +748,7 @@
   }
   .me {
     display: flex;
+    min-width: 0;
     align-items: center;
     gap: 0.85rem;
     padding: 0.8rem;
@@ -795,6 +835,13 @@
   }
   .list-head {
     padding: 0.9rem 1rem 0.5rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+  .gear {
+    flex: none;
   }
   .relay-name {
     display: flex;
@@ -926,6 +973,7 @@
     align-items: center;
     gap: 0.75rem;
     width: 100%;
+    min-width: 0;
     padding: 0.65rem 0.8rem;
     border: 1px dashed var(--rule-strong);
     border-radius: var(--radius-s);
@@ -985,11 +1033,7 @@
     color: var(--ink);
     background: var(--patina-wash);
   }
-  .details {
-    display: grid;
-    gap: 1.25rem;
-  }
-  .pref {
+    .pref {
     display: flex;
     gap: 0.55rem;
     align-items: center;
@@ -1000,10 +1044,6 @@
     width: 1.05rem;
     height: 1.05rem;
     accent-color: var(--accent);
-  }
-  .details h2 {
-    font-size: var(--t-lg);
-    font-weight: 650;
   }
   .identity {
     display: flex;
@@ -1048,18 +1088,6 @@
     display: grid;
     gap: 0.6rem;
   }
-  .set-sec {
-    padding: 0.9rem 0;
-    border-bottom: 1px solid var(--rule);
-    display: grid;
-    gap: 0.55rem;
-  }
-  .set-sec:first-of-type {
-    padding-top: 0.2rem;
-  }
-  .set-sec:last-of-type {
-    border-bottom: none;
-  }
   .set-title {
     margin: 0;
     font-size: var(--t-xs);
@@ -1068,11 +1096,122 @@
     text-transform: uppercase;
     color: var(--graphite);
   }
-  .danger-zone .set-title {
+  /* Settings: category list beside a pane, Element-style. The global
+     dialog cap (34rem) is for forms; a two-pane settings needs room. */
+  dialog.set-dlg {
+    max-width: min(46rem, calc(100vw - 2rem));
+  }
+  .settings {
+    display: grid;
+    grid-template-columns: 15rem 1fr;
+    gap: 0;
+    padding: 0;
+    width: min(46rem, 94vw);
+    max-height: min(34rem, 88vh);
+  }
+  .set-nav {
+    border-right: 1px solid var(--rule);
+    padding: 1.1rem 0.9rem;
+    display: grid;
+    gap: 0.9rem;
+    align-content: start;
+    min-width: 0;
+  }
+  .set-list {
+    display: grid;
+    gap: 0.15rem;
+  }
+  .set-item {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    width: 100%;
+    border: none;
+    background: none;
+    text-align: left;
+    padding: 0.5rem 0.6rem;
+    border-radius: 8px;
+    font: inherit;
+    font-size: var(--t-sm);
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .set-item svg {
+    color: var(--graphite);
+    flex: none;
+  }
+  .set-item:hover {
+    background: var(--patina-wash);
+  }
+  .set-item.on {
+    background: var(--accent-wash);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .set-item.on svg {
+    color: var(--accent);
+  }
+  .set-item.danger {
     color: var(--wax);
   }
-  .danger-zone .erase {
-    margin-top: 0.2rem;
+  .set-item.danger svg {
+    color: var(--wax);
+  }
+  .set-item.danger.on {
+    background: color-mix(in srgb, var(--wax) 12%, transparent);
+  }
+  .set-pane {
+    padding: 1.1rem 1.4rem;
+    overflow-y: auto;
+    display: grid;
+    /* minmax(0, 1fr), not auto: the address is one unbreakable word and
+       an auto track would size to its max-content, pushing the pane past
+       the dialog edge. */
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.55rem;
+    align-content: start;
+    min-width: 0;
+  }
+  .set-pane .set-title {
+    margin-bottom: 0.2rem;
+  }
+  .set-title.danger-title {
+    color: var(--wax);
+  }
+  .set-back {
+    display: none;
+  }
+  @media (max-width: 760px) {
+    .settings {
+      grid-template-columns: 1fr;
+      width: 94vw;
+    }
+    .set-nav {
+      border-right: none;
+      padding: 1rem 0.9rem 0.4rem;
+    }
+    .settings.showing-pane .set-list {
+      display: none;
+    }
+    .settings.showing-pane .set-nav {
+      padding-bottom: 0;
+    }
+    .settings:not(.showing-pane) .set-pane {
+      display: none;
+    }
+    .set-back {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      border: none;
+      background: none;
+      color: var(--graphite);
+      font: inherit;
+      font-size: var(--t-sm);
+      cursor: pointer;
+      padding: 0.2rem 0;
+      justify-self: start;
+    }
   }
 
   /* Narrow screens: rail across the top, one pane at a time. */
