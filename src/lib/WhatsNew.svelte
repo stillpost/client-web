@@ -58,8 +58,8 @@
   }
   section {
     display: grid;
-    gap: 0.5rem;
-    padding: 0.9rem 1rem;
+    gap: 0.6rem;
+    padding: 1rem 1.1rem 1.1rem;
     border: 1px solid var(--rule);
     border-radius: var(--radius-s);
   }
@@ -72,6 +72,7 @@
     align-items: baseline;
     justify-content: space-between;
     gap: 1rem;
+    padding-right: 0.75rem; /* clear the scrollbar track */
   }
   h3 {
     font-size: var(--t-base);

@@ -86,7 +86,7 @@
 
 <UpdatePrompt />
 {#if showWhatsNew}
-  <dialog bind:this={dlg}>
+  <dialog bind:this={dlg} class="wn-dlg">
     <div class="dialog-body">
       <WhatsNew onDone={seenWhatsNew} />
     </div>
@@ -96,6 +96,15 @@
 <style>
   .loading {
     height: 100%;
+  }
+  /* What's new: the global dialog cap is for forms; the changelog needs
+     room to scroll, and the body padding was flush against the title. */
+  dialog.wn-dlg {
+    max-width: min(38rem, calc(100vw - 2rem));
+    max-height: min(40rem, calc(100dvh - 3rem));
+  }
+  dialog.wn-dlg .dialog-body {
+    padding: 1.5rem 1.6rem 1.4rem;
   }
   .fatal {
     max-width: 34rem;
