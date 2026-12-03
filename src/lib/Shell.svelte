@@ -315,7 +315,7 @@
           </span>
         </button>
         <button class="icon-btn gear" onclick={openRelayDetails} aria-label="Settings" title="Settings">
-          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.7" /><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M5.9 5.9l1.6 1.6M16.5 16.5l1.6 1.6M18.1 5.9l-1.6 1.6M7.5 16.5l-1.6 1.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg>
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.7" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
         </button>
       </header>
 
@@ -1099,23 +1099,31 @@
   /* Settings: category list beside a pane, Element-style. The global
      dialog cap (34rem) is for forms; a two-pane settings needs room. */
   dialog.set-dlg {
-    max-width: min(46rem, calc(100vw - 2rem));
+    max-width: min(56rem, calc(100vw - 2rem));
+    max-height: min(42rem, calc(100dvh - 3rem));
   }
   .settings {
     display: grid;
-    grid-template-columns: 15rem 1fr;
+    grid-template-columns: 16rem minmax(0, 1fr);
     gap: 0;
     padding: 0;
-    width: min(46rem, 94vw);
-    max-height: min(34rem, 88vh);
+    width: 100%; /* the dialog owns the width; a fixed one overflowed by the border */
   }
   .set-nav {
     border-right: 1px solid var(--rule);
-    padding: 1.1rem 0.9rem;
+    padding: 1.2rem 0.9rem;
     display: grid;
-    gap: 0.9rem;
+    gap: 1rem;
     align-content: start;
     min-width: 0;
+  }
+  .set-nav .identity > div {
+    min-width: 0;
+  }
+  .set-nav .identity p {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .set-list {
     display: grid;
@@ -1161,7 +1169,7 @@
     background: color-mix(in srgb, var(--wax) 12%, transparent);
   }
   .set-pane {
-    padding: 1.1rem 1.4rem;
+    padding: 1.4rem 1.6rem;
     overflow-y: auto;
     display: grid;
     /* minmax(0, 1fr), not auto: the address is one unbreakable word and
@@ -1182,22 +1190,53 @@
     display: none;
   }
   @media (max-width: 760px) {
+    /* Full-screen settings on phones: a page, not a floating card. */
+    dialog.set-dlg {
+      width: 100vw;
+      max-width: none;
+      height: 100dvh;
+      max-height: none;
+      border: none;
+      border-radius: 0;
+    }
     .settings {
       grid-template-columns: 1fr;
-      width: 94vw;
+      height: 100%;
     }
     .set-nav {
       border-right: none;
-      padding: 1rem 0.9rem 0.4rem;
+      padding: 1rem 0.9rem 0.6rem;
     }
     .settings.showing-pane .set-list {
       display: none;
     }
     .settings.showing-pane .set-nav {
       padding-bottom: 0;
+      border-bottom: 1px solid var(--rule);
     }
     .settings:not(.showing-pane) .set-pane {
       display: none;
+    }
+    .set-item {
+      padding: 0.85rem 0.7rem;
+      font-size: var(--t-base);
+      position: relative;
+    }
+    .set-item::after {
+      content: '';
+      position: absolute;
+      right: 0.9rem;
+      top: 50%;
+      width: 0.5rem;
+      height: 0.5rem;
+      border-top: 1.5px solid var(--graphite);
+      border-right: 1.5px solid var(--graphite);
+      transform: translateY(-50%) rotate(45deg);
+      opacity: 0.7;
+    }
+    .set-pane {
+      padding: 1rem 1.1rem 2rem;
+      overflow-y: auto;
     }
     .set-back {
       display: inline-flex;
