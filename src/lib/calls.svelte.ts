@@ -368,11 +368,14 @@ export async function startCall(relayId: string, contactId: string, video: boole
   const relay = relayById(relayId)
   const contact = app.vault.contacts[contactId]
   if (!relay?.account || !contact) throw new Error('Unknown contact.')
-  const b = await callSupport.lookup(relay, contactAddress(contact, relayId))
-  const devices = b.devices.filter((d) => d.prekey_spki)
-  if (!devices.length) throw new RelayError('PREKEYS_EXHAUSTED', 'They have no fresh keys right now; try again shortly.')
+  // The calling screen appears immediately: the directory lookup and the
+  // camera warm-up both take seconds on a phone, and a button that sits
+  // silent through them reads as broken.
   calls.current = newCall({ id: await core<string>('random_id', { len: 16 }), relayId, contactId, groupId: null, direction: 'out', video, status: 'calling' })
   try {
+    const b = await callSupport.lookup(relay, contactAddress(contact, relayId))
+    const devices = b.devices.filter((d) => d.prekey_spki)
+    if (!devices.length) throw new RelayError('PREKEYS_EXHAUSTED', 'They have no fresh keys right now; try again shortly.')
     await offerLeg(relay, contactId, devices, true)
   } catch (e) {
     await teardown(e instanceof Error ? e.message : String(e))
@@ -543,25 +546,54 @@ export function toggleCamera() {
  * getSettings().facingMode is undefined on many devices - reading it
  * made every flip request the same camera and the button looked dead. */
 let facing: 'user' | 'environment' = 'user'
-let flipping = false
+/** Visible flip state: the button dims while the second camera warms up
+ * and shakes when the switch was refused, so a slow or impossible flip
+ * never reads as a dead button. */
+const flip = $state({ busy: false, denied: false })
+export { flip }
 
 export async function flipCamera() {
   const c = calls.current
   const track = rawMedia?.getVideoTracks()[0]
-  if (!c?.local || !track || flipping) return
-  flipping = true
+  if (!c?.local || !track || flip.busy) return
+  flip.busy = true
+  flip.denied = false
   const next = facing === 'user' ? 'environment' : 'user'
-  let fresh: MediaStream
+  const grab = (video: MediaTrackConstraints) =>
+    navigator.mediaDevices.getUserMedia({ video, audio: false })
+  let fresh: MediaStream | null = null
   try {
-    fresh = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: next, width: { ideal: 1280 }, height: { ideal: 720 } },
-      audio: false,
-    })
+    // ideal, not exact: a refusal ends the flip on iOS PWAs, where
+    // facingMode switching is often refused outright.
+    fresh = await grab({ facingMode: { ideal: next }, width: { ideal: 1280 }, height: { ideal: 720 } })
+    const nt = fresh.getVideoTracks()[0]
+    // A single-camera device answers any facingMode with the same
+    // camera: that is not a flip. Fall back to picking another camera
+    // by device id, and give up honestly if there is no other one.
+    if (nt.getSettings().deviceId && nt.getSettings().deviceId === track.getSettings().deviceId) {
+      fresh.getTracks().forEach((t) => t.stop())
+      fresh = null
+    }
   } catch {
-    flipping = false
-    return // one camera, or the switch was refused: keep looking as we were
+    fresh = null
   }
-  const nt = fresh.getVideoTracks()[0]
+  if (!fresh) {
+    try {
+      const ds = await navigator.mediaDevices.enumerateDevices()
+      const current = track.getSettings().deviceId
+      const other = ds.find((d) => d.kind === 'videoinput' && d.deviceId && d.deviceId !== current)
+      if (other) fresh = await grab({ deviceId: { exact: other.deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } })
+    } catch {
+      fresh = null
+    }
+  }
+  const nt = fresh?.getVideoTracks()[0]
+  if (!nt) {
+    flip.busy = false
+    flip.denied = true // the button shakes: the switch was refused
+    setTimeout(() => (flip.denied = false), 900)
+    return
+  }
   facing = next
   rawMedia!.removeTrack(track)
   rawMedia!.addTrack(nt)
@@ -573,7 +605,7 @@ export async function flipCamera() {
     }
   }
   track.stop()
-  flipping = false
+  flip.busy = false
   announceMedia()
 }
 
