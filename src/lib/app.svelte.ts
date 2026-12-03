@@ -743,7 +743,18 @@ export function markRead(convId: string) {
     const last = c.messages[c.messages.length - 1]
     if (relay?.account && last) void mirror(relay, { kind: 'read', conv: c.contactId, at: last.at })
   }
-  if (c) void sendReadReceipt(c)
+  if (c) {
+    // A note to self is read the moment it is on screen: the author is the
+    // reader. No wire receipt exists for that - mark it locally, and the
+    // mirror above carries the read state to the account's other devices.
+    const contact = app.vault.contacts[c.contactId]
+    if (contact?.self && c.messages.some((m) => m.from === 'me' && !m.readAt && m.state === 'sent')) {
+      const at = now()
+      for (const m of c.messages) if (m.from === 'me' && !m.readAt && m.state === 'sent') m.readAt = at
+      void persist()
+    }
+    void sendReadReceipt(c)
+  }
 }
 
 /** The highest message id this device has shown the user for a
@@ -1307,6 +1318,9 @@ async function deliver(relay: Relay, contact: Contact, m: Message) {
     m.state = 'sent'
     m.detail = undefined
     m.nextTry = undefined
+    // The author is the first reader: a note to self shows its double tick
+    // immediately, on this device and (via the mirror) on the others.
+    if (selfSend) m.readAt = now()
     if (m.attachment) m.attachment.status = 'sent'
     mirrorMessage(relay, contact.accountId, m, { root: contact.rootSpki, username })
   } catch (e) {

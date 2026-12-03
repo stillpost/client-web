@@ -39,6 +39,12 @@
   let toBusy = $state(false)
   let copied = $state(false)
   let confirmErase = $state(false)
+  // Image compression preference: off by default (opt-in), stored per device.
+  let shrinkPhotos = $state(typeof localStorage !== 'undefined' && localStorage.getItem('sp-compress') === 'on')
+  function setShrinkPhotos(on: boolean) {
+    shrinkPhotos = on
+    try { localStorage.setItem('sp-compress', on ? 'on' : 'off') } catch { /* private mode: per-file choice still works */ }
+  }
   // Encrypted backup: one passphrase protects the exported vault; import
   // replaces everything on this device after a deliberate confirmation.
   let backupPass = $state('')
@@ -483,6 +489,14 @@
             <p class="muted small">The relay pings this device when mail is waiting. The ping says nothing about who wrote or what.</p>
           {/if}
           {#if pushError}<p class="error" role="alert">{pushError}</p>{/if}
+        </div>
+        <div>
+          <p class="label">Preferences</p>
+          <label class="pref">
+            <input type="checkbox" checked={shrinkPhotos} onchange={(e) => setShrinkPhotos(e.currentTarget.checked)} />
+            <span>Shrink photos before sending</span>
+          </label>
+          <p class="muted small">Photos are downscaled and re-encoded on this device before upload, typically 3-10× smaller. Screenshots and small images pass through untouched. You can still choose per photo in the composer.</p>
         </div>
         <dl class="facts">
           <div><dt>One-time keys ready</dt><dd class="tabular">{relay.account.prekeys.length}</dd></div>
@@ -964,6 +978,18 @@
   .details {
     display: grid;
     gap: 1.25rem;
+  }
+  .pref {
+    display: flex;
+    gap: 0.55rem;
+    align-items: center;
+    font-size: var(--t-base);
+    cursor: pointer;
+  }
+  .pref input {
+    width: 1.05rem;
+    height: 1.05rem;
+    accent-color: var(--accent);
   }
   .details h2 {
     font-size: var(--t-lg);
