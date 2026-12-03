@@ -1151,6 +1151,18 @@
     right: 0.9rem;
     z-index: 1;
   }
+  .backup-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.4rem;
+    align-items: start;
+  }
+  .backup-grid > div {
+    display: grid;
+    gap: 0.55rem;
+    align-content: start;
+    min-width: 0;
+  }
   .set-list {
     display: grid;
     gap: 0.15rem;
@@ -1265,6 +1277,9 @@
     .set-pane {
       padding: 3rem 1.1rem 2rem;
       overflow-y: auto;
+    }
+    .backup-grid {
+      grid-template-columns: minmax(0, 1fr);
     }
     .set-back {
       display: inline-flex;
