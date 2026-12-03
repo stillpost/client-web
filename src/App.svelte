@@ -6,7 +6,7 @@
   import Pairing from './lib/Pairing.svelte'
   import UpdatePrompt from './lib/UpdatePrompt.svelte'
   import WhatsNew from './lib/WhatsNew.svelte'
-  import { APP_VERSION } from './lib/version'
+  import { APP_VERSION, isNewer } from './lib/version'
 
   onMount(boot)
 
@@ -30,7 +30,12 @@
     // run, when there is nothing "new" relative to anything.
     try {
       const seen = localStorage.getItem('sp-whatsnew')
-      if ((seen && seen !== APP_VERSION) || location.hash === '#whatsnew') showWhatsNew = true
+      // Show only when the RUNNING build is newer than the last one seen.
+      // A plain inequality nags forever when the service worker flaps an
+      // older bundle back in: seen (0.2.5) would never equal the running
+      // version (0.2.4) again. A stale bundle is the update prompt's job,
+      // not the changelog's.
+      if ((seen && isNewer(APP_VERSION, seen)) || location.hash === '#whatsnew') showWhatsNew = true
       if (location.hash === '#whatsnew') history.replaceState(null, '', location.pathname)
     } catch {
       /* storage unavailable: skip the nicety */
