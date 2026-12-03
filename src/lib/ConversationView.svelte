@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte'
-  import { app, relayById, contactName, strangerName, profileOf, lookalikeOf, send, retry, markRead, markVerified, unverify, safetyCode, setNickname, sendFile, isTyping, sendTyping, sendEdit, sendRetract, forwardMessage, toggleReaction, reactionPicks, myAccount } from './app.svelte'
+  import { app, relayById, contactName, strangerName, profileOf, lookalikeOf, send, retry, markRead, markVerified, unverify, safetyCode, setNickname, sendFile, isTyping, sendTyping, sendEdit, sendRetract, deleteMessageLocally, forwardMessage, toggleReaction, reactionPicks, myAccount } from './app.svelte'
   import type { Conversation, Message } from './types'
   import Postmark from './Postmark.svelte'
   import Avatar from './Avatar.svelte'
@@ -336,9 +336,12 @@
       { label: 'Copy text', run: () => void navigator.clipboard.writeText(target?.text ?? '') },
       { label: 'Forward', run: () => { if (target && !target.retracted) { forwarding = target; fwdDialog?.showModal() } } },
       ...(target?.from === 'me' && !target.retracted && !target.attachment
-        ? [{ label: 'Edit', run: () => { if (target) editing = target } },
-           { label: 'Withdraw', run: () => { if (target) void sendRetract(conv.id, target.id) } }]
+        ? [{ label: 'Edit', run: () => { if (target) editing = target } }]
         : []),
+      ...(target?.from === 'me' && !target.retracted
+        ? [{ label: 'Withdraw for everyone', run: () => { if (target) void sendRetract(conv.id, target.id) } }]
+        : []),
+      ...(target ? [{ label: 'Delete for me', run: () => { if (target) void deleteMessageLocally(conv.id, target.id) } }] : []),
     ]}
     onClose={() => (menuOpen = false)}
   />

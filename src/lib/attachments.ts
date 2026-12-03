@@ -5,7 +5,7 @@
 import { core, coreBin, now, sha384Blob } from './core'
 import { control, RelayError } from './relay'
 import type { AttachmentRef, Identity, Relay } from './types'
-import { getChunk, getFile, putChunk } from './vault'
+import { deleteFile, getChunk, getFile, putChunks } from './vault'
 
 const CHUNK = 1 << 20
 const TRANSFER_TTL = 7 * 86400
@@ -104,9 +104,15 @@ export async function prepare(file: File | Blob, name: string, type: string, voi
   const pres = await describe(file, kind)
   const manifest: Record<string, any> = { ...base, ...pres, kind }
   const count = manifest.chunk_count as number
-  for (let i = 0; i < count; i++) {
-    await putChunk(manifest.file_id, i, new Uint8Array(await file.slice(i * CHUNK, (i + 1) * CHUNK).arrayBuffer()))
-    onProgress?.(0.3 + 0.2 * ((i + 1) / count))
+  // Batched writes: 16 chunks (16 MiB) per IndexedDB transaction keeps the
+  // browser's write buffer small on multi-gigabyte files.
+  const BATCH = 16
+  for (let i = 0; i < count; i += BATCH) {
+    const n = Math.min(BATCH, count - i)
+    const chunks: Uint8Array[] = []
+    for (let j = 0; j < n; j++) chunks.push(new Uint8Array(await file.slice((i + j) * CHUNK, (i + j + 1) * CHUNK).arrayBuffer()))
+    await putChunks(manifest.file_id, i, chunks)
+    onProgress?.(0.3 + 0.2 * ((i + n) / count))
   }
   return { manifest, kind }
 }
@@ -181,7 +187,7 @@ export async function fetchChunk(id: Identity, relays: Relay[], att: AttachmentR
   if (out.json.status !== 0) {
     throw new RelayError(out.json.status_name, out.json.status_name === 'TRANSFER_NOT_FOUND' ? 'This file has expired on the relay (files are kept seven days).' : out.json.status_name === 'TRANSFER_INCOMPLETE' ? 'The sender is still uploading this file.' : `Download failed (${out.json.status_name}).`)
   }
-  await putChunk(m.file_id, i, out.bytes)
+  await putChunks(m.file_id, i, [out.bytes])
   return out.bytes
 }
 
