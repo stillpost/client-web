@@ -1262,7 +1262,14 @@ async function deliver(relay: Relay, contact: Contact, m: Message) {
     const selfSend = b.account_id === id.account_id
     const others = b.devices.filter((d) => d.device_id !== id.device_id)
     const ready = others.filter((d) => d.prekey_spki)
-    if (ready.length === 0 && !(selfSend && others.length === 0)) throw new RelayError('PREKEYS_EXHAUSTED', 'The recipient has no fresh keys right now. Nothing was sent; try again after they come online.')
+    if (ready.length === 0 && !(selfSend && others.length === 0)) {
+      throw new RelayError(
+        'PREKEYS_EXHAUSTED',
+        selfSend
+          ? "Your other device hasn't synced recently enough to hold fresh keys. Open Stillpost on it; this letter delivers then."
+          : 'The recipient has no fresh keys right now. Nothing was sent; try again after they come online.',
+      )
+    }
     if (m.attachment) await uploadFor(id, relay, m.attachment)
     // One letter, one ID: every per-device seal reuses it, so all copies —
     // direct and mirrored — dedupe against each other.
@@ -2496,7 +2503,11 @@ function scheduleRetry(m: Message, e: unknown) {
   m.attempts = (m.attempts ?? 0) + 1
   if (TRANSIENT.has(status) && now() - m.at < MESSAGE_TTL) {
     m.state = 'waiting'
-    m.nextTry = now() + RETRY_STEPS[Math.min(m.attempts - 1, RETRY_STEPS.length - 1)]
+    // A missing prekey means the recipient's device is merely offline: it
+    // replenishes the moment it syncs, so poll briskly instead of backing
+    // off to an hour and delivering stale news.
+    const step = status === 'PREKEYS_EXHAUSTED' ? Math.min(RETRY_STEPS[m.attempts - 1] ?? 60, 60) : RETRY_STEPS[Math.min(m.attempts - 1, RETRY_STEPS.length - 1)]
+    m.nextTry = now() + step
   } else {
     m.state = 'failed'
     m.nextTry = undefined
