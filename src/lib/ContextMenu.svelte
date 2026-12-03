@@ -1,7 +1,10 @@
 <script lang="ts">
   // A floating menu in the app's own voice, standing in for the browser's.
   // Text fields keep the native menu — paste lives there.
-  export type MenuItem = { label: string; run: () => void; danger?: boolean } | { sep: true }
+  export type MenuItem =
+    | { label: string; run: () => void; danger?: boolean }
+    | { row: { label: string; picked?: boolean; run: () => void }[] }
+    | { sep: true }
 
   let { x, y, items, onClose }: { x: number; y: number; items: MenuItem[]; onClose: () => void } = $props()
 
@@ -38,12 +41,24 @@
     onClose()
     item.run()
   }
+  function pickRow(r: { label: string; run: () => void }) {
+    onClose()
+    r.run()
+  }
 </script>
 
 <div class="menu" bind:this={el} style:left="{x}px" style:top="{y}px" role="menu">
   {#each items as item, i (i)}
     {#if 'sep' in item}
       <hr />
+    {:else if 'row' in item}
+      <!-- Reactions sit in one horizontal strip, Telegram-style, above the
+           text actions instead of one noisy menu line each. -->
+      <div class="emoji-row">
+        {#each item.row as r (r.label)}
+          <button class="emoji" class:picked={r.picked} role="menuitemradio" aria-checked={!!r.picked} aria-label={r.label} onclick={() => pickRow(r)}>{r.label}</button>
+        {/each}
+      </div>
     {:else}
       <button class="item" class:danger={item.danger} role="menuitem" onclick={() => pick(item)}>{item.label}</button>
     {/if}
@@ -88,5 +103,28 @@
     border: none;
     border-top: 1px solid var(--rule);
     margin: 0.25rem 0.4rem;
+  }
+  .emoji-row {
+    display: flex;
+    gap: 0.15rem;
+    padding: 0.15rem 0.2rem 0.35rem;
+    border-bottom: 1px solid var(--rule);
+    margin-bottom: 0.25rem;
+  }
+  .emoji {
+    border: none;
+    background: none;
+    font-size: 1.25rem;
+    line-height: 1;
+    padding: 0.25rem 0.3rem;
+    border-radius: 7px;
+    cursor: pointer;
+  }
+  .emoji:hover {
+    background: var(--patina-wash);
+  }
+  .emoji.picked {
+    background: var(--patina-wash);
+    box-shadow: inset 0 0 0 1.5px var(--patina);
   }
 </style>
