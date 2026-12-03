@@ -104,6 +104,10 @@ export interface Contact {
   typingUntil?: number
   /** Published profiles, per relay: relay id -> highest-sequence view. */
   profiles?: Record<string, ProfileView>
+  /** The relay this account prefers (§15.1), read from the signed
+   * profile's relay.primary record. Advisory: routing prefers it when
+   * we hold an account there, but any shared relay still works. */
+  primaryRelay?: { serverId: string; host: string }
 }
 
 /** An attachment on a letter (§14). The manifest holds the file key, so

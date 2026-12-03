@@ -322,6 +322,21 @@ export function clearPairingHash() {
   history.replaceState(null, '', location.pathname + location.search)
 }
 
+/** Reads `#to=<address>` out of the URL — an address link. Null when
+ * this isn't one. */
+export function parseToHash(): string | null {
+  if (!location.hash.startsWith('#to=')) return null
+  const a = decodeURIComponent(location.hash.slice(4)).trim()
+  return a.includes('@') ? a : null
+}
+
+export function clearToHash() {
+  history.replaceState(null, '', location.pathname + location.search)
+}
+
+/** An address link waiting to land in the start field. */
+export const deepLink = $state({ to: null as string | null })
+
 /** New device, before approval: recover the secret, verify the relay and the
  * beacon, and hold fresh device keys in memory. Nothing is persisted. */
 export async function pairingProbe(hostInput: string, code: string): Promise<PairingProbe> {
@@ -552,6 +567,12 @@ async function ingestProfile(relay: Relay, c: Contact, record?: string | null) {
   const view: ProfileView = { sequence: p.sequence, issuedAt: p.issued_at, text, avatar }
   if (avatar && prev?.avatar?.digest === avatar.digest) view.avatarUrl = prev.avatarUrl
   c.profiles[relay.id] = view
+  // The preferred relay (§15.1), when the signed profile carries one.
+  const primary = (p.records as Record<string, string>)['relay.primary']
+  if (typeof primary === 'string') {
+    const at = primary.lastIndexOf('@')
+    if (at > 0) c.primaryRelay = { serverId: primary.slice(0, at), host: primary.slice(at + 1) }
+  }
   if (avatar && !view.avatarUrl) void loadAvatar(relay, c.accountId, avatar)
 }
 
@@ -624,6 +645,13 @@ export async function publishProfile(relayId: string, text: Record<string, strin
   const id = await identity()
   const prev = relay.account.profile
   const records: Record<string, unknown> = { ...text }
+  // The preferred relay uses the signed profile (§15.1) — published on
+  // this account's primary relay only, so a mirror never claims to be
+  // what it is not. Advisory: readers may still reach us on any relay
+  // they share with us.
+  if (app.vault.relays[0]?.id === relay.id && relay.account) {
+    records['relay.primary'] = `${relay.id}@${relay.host}`
+  }
   let ref: AvatarRef | undefined
   let upload: string | undefined
   let avatarUrl: string | undefined

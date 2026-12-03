@@ -62,7 +62,10 @@ export async function scanQr(
 /** The pairing payload both directions exchange:
  * `#pair=<host>&code=<CODE>`, scanned as a QR or pasted as text. */
 export function parsePairPayload(raw: string): { host: string; code: string } | null {
-  const m = /#pair=([^&]*)&code=([^&\s]+)/.exec(raw.trim())
+  const text = raw.trim()
+  // Native clients encode stillpost://pair?host=...&code=...; the web
+  // client's own QR carries #pair=...&code=... in its hash.
+  const m = /(?:#pair=|stillpost:\/\/pair\?host=)([^&]*)&code=([^&\s]+)/.exec(text)
   if (!m) return null
   return { host: decodeURIComponent(m[1]), code: decodeURIComponent(m[2]) }
 }

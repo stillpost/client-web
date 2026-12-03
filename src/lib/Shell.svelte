@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { app, relayById, addressOf, contactName, strangerName, profileOf, memberName, startConversation, createGroup, markRead, eraseEverything, removeRelay, deleteAccount, pushState, pushEnable, pushDisable, deleteConversation, identity, type PushState } from './app.svelte'
+  import { app, relayById, addressOf, contactName, strangerName, profileOf, memberName, startConversation, createGroup, markRead, eraseEverything, removeRelay, deleteAccount, pushState, pushEnable, pushDisable, deleteConversation, identity, deepLink, type PushState } from './app.svelte'
   import { exportBackup, importBackup } from './backup'
   import { saveVault } from './vault'
   import { createPack, uploadPack, deletePack } from './packs.svelte'
   import ContextMenu from './ContextMenu.svelte'
+  import { renderSVG } from 'uqr'
   import { APP_VERSION } from './version'
   import Postmark from './Postmark.svelte'
   import Avatar from './Avatar.svelte'
@@ -37,6 +38,14 @@ import { formatSize } from './attachments'
   let pairDialog = $state<HTMLDialogElement>()
   let pairKey = $state(0)
   let to = $state('')
+  // An address link (#to=…) lands here: prefill the start field and
+  // focus it, like a native client opening a stillpost:// link.
+  $effect(() => {
+    if (!deepLink.to) return
+    to = deepLink.to
+    deepLink.to = null
+    document.getElementById('to')?.focus()
+  })
   let toError = $state('')
   let toBusy = $state(false)
   let copied = $state(false)
@@ -561,6 +570,11 @@ import { formatSize } from './attachments'
             </div>
             <p class="label">Your address</p>
             <button class="mine" onclick={copyAddress}><span>{addressOf(relay)}</span><span class="copy">{copied ? 'Copied' : 'Copy'}</span></button>
+            <details class="share-qr">
+              <summary class="muted small">Show a QR to scan</summary>
+              <div class="qr" aria-label="Your address as a QR code">{@html renderSVG(`stillpost://${addressOf(relay)}`, { pixelSize: 4, border: 2, whiteColor: '#ffffff', blackColor: '#12152a' })}</div>
+              <p class="muted small">Scanning opens Stillpost on a device that has it; the plain address works everywhere.</p>
+            </details>
           {:else if cat === 'devices'}
             <h3 class="set-title">Devices</h3>
             <button class="btn quiet" onclick={openAddDevice}>Add a device…</button>

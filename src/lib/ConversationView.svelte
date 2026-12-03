@@ -446,6 +446,9 @@
           <h2><bdi>{contactName(contact, conv.relayId)}</bdi></h2>
           {#if contact.nickname && profile?.text.name}<p class="muted small">Calls themself <bdi>{profile.text.name}</bdi></p>{/if}
           <p class="contact-addr">{address}</p>
+          {#if contact.primaryRelay && contact.primaryRelay.serverId !== conv.relayId}
+            <p class="muted small">They prefer <b>{contact.primaryRelay.host}</b>{app.vault.relays.some((r) => r.id === contact.primaryRelay!.serverId && r.account) ? ' — you share that relay' : ''}. You're writing via {relayById(conv.relayId)?.host ?? 'this relay'}.</p>
+          {/if}
           {#if profile?.text.pronouns || profile?.text.location}
             <p class="muted small">
               {#if profile.text.pronouns}<bdi>{profile.text.pronouns}</bdi>{/if}{#if profile.text.pronouns && profile.text.location}<span class="sep" aria-hidden="true">·</span>{/if}{#if profile.text.location}<bdi>{profile.text.location}</bdi>{/if}
