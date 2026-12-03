@@ -274,7 +274,7 @@
                       {#if m.editedAt}<span class="edited">edited</span>{/if}
                       {#if m.from === 'me'}
                         {#if m.state === 'sent' && m.readAt}
-                          <svg viewBox="0 0 16 16" width="13" height="12" aria-label="Read"><path d="M2.5 8.5l2.6 2.6L11 5.5M7 11.2l.6.5 6.4-7.4" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                          <svg viewBox="0 0 17 13" width="15" height="12" aria-label="Read"><path d="M1.5 7l3 3 6-6.5M7.5 9l3 3 6-6.5" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round" /></svg>
                         {:else if m.state === 'sent'}
                           <svg viewBox="0 0 16 16" width="12" height="12" aria-label="Sent"><path d="M3 8.5l3 3 7-8" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" /></svg>
                         {:else if m.state === 'sending' || m.state === 'waiting'}
