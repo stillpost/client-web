@@ -13,25 +13,27 @@
   // Onboarding runs until the user finishes it. A device that already had an
   // account at startup goes straight to the app; one that just created its
   // first account stays in onboarding to see and copy its new address.
-  let onboarded = $state(false)
-  let decided = false
+  let finished = $state(false)
   // A `#pair=…` link (from a scanned or opened QR) starts pairing directly.
   let pairing = $state(false)
   const pairLink = parsePairingHash()
   const hasAccount = $derived(app.vault.relays.some((r) => r.account))
+  // Onboarding shows only while there is no account on this device and the
+  // user has not just finished creating one. Deriving it from the vault (not
+  // storing it) means a refresh that loads a vault with an account always
+  // lands in the app — a one-shot flag written from an effect could race its
+  // own run and drop a restored device back into "Add a relay".
+  const onboarded = $derived(hasAccount || finished)
   $effect(() => {
-    if (app.ready && !decided) {
-      decided = true
-      onboarded = hasAccount
-      // An updated install shows its changelog once — but never on a first
-      // run, when there is nothing "new" relative to anything.
-      try {
-        const seen = localStorage.getItem('sp-whatsnew')
-        if ((seen && seen !== APP_VERSION) || location.hash === '#whatsnew') showWhatsNew = true
-        if (location.hash === '#whatsnew') history.replaceState(null, '', location.pathname)
-      } catch {
-        /* storage unavailable: skip the nicety */
-      }
+    if (!app.ready) return
+    // An updated install shows its changelog once — but never on a first
+    // run, when there is nothing "new" relative to anything.
+    try {
+      const seen = localStorage.getItem('sp-whatsnew')
+      if ((seen && seen !== APP_VERSION) || location.hash === '#whatsnew') showWhatsNew = true
+      if (location.hash === '#whatsnew') history.replaceState(null, '', location.pathname)
+    } catch {
+      /* storage unavailable: skip the nicety */
     }
   })
   let showWhatsNew = $state(false)
@@ -52,7 +54,7 @@
   function finishPairing() {
     clearPairingHash()
     pairing = false
-    onboarded = true
+    finished = true
   }
   function leavePairing() {
     clearPairingHash()
@@ -77,7 +79,7 @@
 {:else if !onboarded && (pairing || pairLink)}
   <Pairing initial={pairLink} onDone={finishPairing} onCancel={leavePairing} />
 {:else if !onboarded}
-  <Onboarding onDone={() => (onboarded = true)} onPair={() => (pairing = true)} resumeRelay={hasAccount ? null : pendingRelay} />
+  <Onboarding onDone={() => (finished = true)} onPair={() => (pairing = true)} resumeRelay={hasAccount ? null : pendingRelay} />
 {:else}
   <Shell />
 {/if}
