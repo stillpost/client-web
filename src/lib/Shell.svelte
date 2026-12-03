@@ -842,6 +842,20 @@
   }
   .gear {
     flex: none;
+    width: 2.5rem;
+    height: 2.5rem;
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--rule-strong);
+    border-radius: var(--radius-s);
+    background: none;
+    color: var(--graphite);
+    cursor: pointer;
+  }
+  .gear:hover {
+    color: var(--ink);
+    border-color: var(--ink);
+    background: var(--patina-wash);
   }
   .relay-name {
     display: flex;
