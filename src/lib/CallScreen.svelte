@@ -272,7 +272,9 @@
         </button>
         <button class="ctl" class:toggled={!c.noiseReduction} onclick={toggleNoise} aria-pressed={c.noiseReduction}
           aria-label={c.noiseReduction ? 'Turn noise reduction off' : 'Turn noise reduction on'} title={c.noiseReduction ? 'Noise reduction on (processed on this device)' : 'Noise reduction off'}>
-          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M3 12h2M7 8v8M11 5v14M15 8v8M19 11v2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />{#if !c.noiseReduction}<path d="M4 4l16 16" stroke="currentColor" stroke-width="2" stroke-linecap="round" />{/if}</svg>
+          <!-- A wave, not bars: the device picker owns the equalizer-bars
+             glyph, and two bar-rows at 22px were indistinguishable. -->
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M2.5 12c1.6-4.5 3.2-4.5 4.8 0s3.2 4.5 4.8 0 3.2-4.5 4.8 0 3.2 4.5 4.6 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />{#if !c.noiseReduction}<path d="M4 4l16 16" stroke="currentColor" stroke-width="2" stroke-linecap="round" />{/if}</svg>
         </button>
         {#if c.local?.getVideoTracks().length}
           <button class="ctl" class:toggled={c.cameraOff} onclick={toggleCamera} aria-pressed={c.cameraOff} aria-label={c.cameraOff ? 'Turn camera on' : 'Turn camera off'}>
