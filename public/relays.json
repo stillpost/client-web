@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "updated": "2026-02-15",
+  "relays": [
+    {
+      "name": "Stillpost",
+      "host": "stillpost-relay.fly.dev",
+      "note": "Run by the Stillpost project"
+    }
+  ]
+}
