@@ -1,6 +1,26 @@
 {
-  "version": "0.2.1",
+  "version": "0.2.3",
   "entries": [
+    {
+      "version": "0.2.3",
+      "date": "2026-12-03",
+      "items": [
+        "Edit a sent letter: fix a typo, everyone sees the new text.",
+        "Withdraw a sent letter: it disappears everywhere it was delivered.",
+        "Forward a letter — text or attachment — to any conversation.",
+        "Search your letters from the sidebar."
+      ]
+    },
+    {
+      "version": "0.2.2",
+      "date": "2026-12-03",
+      "items": [
+        "Read receipts: your letters show a second tick once the other side has read them.",
+        "Typing notices: see 'typing…' in the header while the other side writes.",
+        "Audio routing in calls: pick your speaker and microphone, WhatsApp-style.",
+        "Accounts survive a wiped relay: the device re-registers with the keys it holds."
+      ]
+    },
     {
       "version": "0.2.1",
       "date": "2026-12-03",
