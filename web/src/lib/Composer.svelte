@@ -12,6 +12,9 @@
     disabled = false,
     reply = null,
     onCancelReply,
+    onTyping,
+    edit,
+    onCancelEdit,
   }: {
     placeholder: string
     onText: (text: string) => void
@@ -20,9 +23,14 @@
     disabled?: boolean
     reply?: { name: string; text: string } | null
     onCancelReply?: () => void
+    onTyping?: () => void
+    edit?: { name: string; text: string } | null
+    onCancelEdit?: () => void
   } = $props()
 
   let draft = $state('')
+  // Editing seeds the composer with the letter's current text.
+  $effect(() => { if (edit) draft = edit.text })
   let staged = $state<{ file: File; url?: string }[]>([])
   let picker = $state<HTMLInputElement>()
   let dragging = $state(false)
@@ -121,6 +129,12 @@
       <span class="r-text">{reply.text || '(attachment)'}</span>
       {#if onCancelReply}<button type="button" class="x" onclick={onCancelReply} aria-label="Cancel reply">×</button>{/if}
     </div>
+  {:else if edit}
+    <div class="replying">
+      <span class="r-name">Editing letter</span>
+      <span class="r-text">{edit.text || '(attachment)'}</span>
+      {#if onCancelEdit}<button type="button" class="x" onclick={onCancelEdit} aria-label="Cancel edit">×</button>{/if}
+    </div>
   {/if}
   {#if staged.length}
     <ul class="staged" aria-label="Files to send">
@@ -155,7 +169,7 @@
       </button>
       <input bind:this={picker} type="file" multiple class="visually-hidden" tabindex="-1" aria-hidden="true" onchange={(e) => { if (e.currentTarget.files) addFiles(e.currentTarget.files); e.currentTarget.value = '' }} />
       <label class="visually-hidden" for="draft">Letter</label>
-      <textarea id="draft" name="draft" bind:value={draft} onkeydown={onKey} onpaste={onPaste} rows="1" placeholder={staged.length ? 'Add a caption' : placeholder} {disabled}></textarea>
+      <textarea id="draft" name="draft" bind:value={draft} onkeydown={onKey} onpaste={onPaste} oninput={onTyping} rows="1" placeholder={staged.length ? 'Add a caption' : placeholder} {disabled}></textarea>
       {#if draft.trim() || staged.length}
         <button class="btn" {disabled}>Send</button>
       {:else}

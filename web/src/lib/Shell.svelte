@@ -47,6 +47,24 @@
       .sort((a, b) => b.updatedAt - a.updatedAt),
   )
   const open = $derived(app.selectedConversation ? app.vault.conversations[app.selectedConversation] : null)
+  let query = $state('')
+  /** Local search over this relay's letters: newest matches first. */
+  const results = $derived.by(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return null
+    type Conv = (typeof conversations)[number]
+    const out: { conv: Conv; m: Conv['messages'][number] }[] = []
+    for (const c of conversations) {
+      const ct = app.vault.contacts[c.contactId]
+      const name = c.groupId ? (app.vault.groups[c.groupId]?.state.name ?? '') : ct ? contactName(ct, c.relayId) : strangerName(c.contactId)
+      if (name.toLowerCase().includes(q)) out.push({ conv: c, m: c.messages[c.messages.length - 1] })
+      for (const m of c.messages) {
+        if (m.retracted || !m.text) continue
+        if (m.text.toLowerCase().includes(q)) out.push({ conv: c, m })
+      }
+    }
+    return out.slice(-60).reverse()
+  })
   const unreadByRelay = $derived.by(() => {
     const m: Record<string, number> = {}
     for (const c of Object.values(app.vault.conversations)) m[c.relayId] = (m[c.relayId] ?? 0) + c.unread
@@ -226,7 +244,29 @@
           {#if toBusy}<p class="muted small">Looking up keys…</p>{/if}
         </form>
 
-        {#if conversations.length === 0}
+        {#if conversations.length > 0}
+          <label class="visually-hidden" for="conv-search">Search letters</label>
+          <input id="conv-search" class="field search" type="search" bind:value={query} placeholder="Search letters" autocomplete="off" />
+        {/if}
+
+        {#if results}
+          <ul class="convs">
+            {#each results as r (r.conv.id + r.m.id)}
+              {@const ct = app.vault.contacts[r.conv.contactId]}
+              <li>
+                <button class="conv" onclick={() => { app.selectedConversation = r.conv.id; markRead(r.conv.id); query = '' }}>
+                  <span class="conv-main">
+                    <span class="conv-top">
+                      <span class="name"><bdi>{r.conv.groupId ? (app.vault.groups[r.conv.groupId]?.state.name ?? 'Group') : ct ? contactName(ct, r.conv.relayId) : strangerName(r.conv.contactId)}</bdi></span>
+                      <span class="when tabular">{formatWhen(r.m.at)}</span>
+                    </span>
+                    <span class="conv-bottom"><span class="preview">{r.m.text.slice(0, 80)}</span></span>
+                  </span>
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {:else if conversations.length === 0}
           <div class="empty">
             <p>No letters on {relay.host} yet.</p>
             <p class="muted">Write to someone by their address, or share yours:</p>
@@ -650,6 +690,9 @@
     margin: 0;
     padding: 0 0.5rem 1rem;
     overflow-y: auto;
+  }
+  .search {
+    margin: 0.5rem 0;
   }
   .conv {
     width: 100%;

@@ -112,8 +112,9 @@ export async function prepare(file: File | Blob, name: string, type: string, voi
 }
 
 /** Seals and uploads every chunk not yet on this relay. Resumable: the
- * relay accepts repeated chunks without overwriting (§14.5). */
-export async function upload(id: Identity, relay: Relay, att: AttachmentRef, onProgress: (f: number) => void): Promise<void> {
+ * relay accepts repeated chunks without overwriting (§14.5). An optional
+ * retention request (seconds) travels in label 4 for durable collections. */
+export async function upload(id: Identity, relay: Relay, att: AttachmentRef, onProgress: (f: number) => void, ttlSeconds?: number): Promise<void> {
   const m = att.manifest
   const count = m.chunk_count as number
   att.uploaded ??= {}
@@ -127,7 +128,7 @@ export async function upload(id: Identity, relay: Relay, att: AttachmentRef, onP
     const plain = await getChunk(m.file_id, i)
     if (!plain) throw new RelayError('MISSING', 'The original file is no longer on this device.')
     const sealed = await coreBin('seal_chunk', { manifest: m, index: i }, plain)
-    const req = await coreBin<{ request_id: string }>('transfer_put', { identity: id, relay: relay.info, transfer_id: loc.transfer_id, index: i, count, now: now() }, sealed.bytes)
+    const req = await coreBin<{ request_id: string }>('transfer_put', ttlSeconds ? { identity: id, relay: relay.info, transfer_id: loc.transfer_id, index: i, count, now: now(), ttl: ttlSeconds } : { identity: id, relay: relay.info, transfer_id: loc.transfer_id, index: i, count, now: now() }, sealed.bytes)
     await postRaw(relay, req.bytes, async (blob) => {
       const out = await core<{ status: number; status_name: string }>('control_response', {
         identity: id, relay: relay.info, op: 12, request_id: req.json.request_id, blob,

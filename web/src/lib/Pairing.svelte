@@ -2,9 +2,10 @@
   // New-device pairing (§18.3): this browser has no account yet and takes one
   // over from an existing device through a code the relay can only hash.
   import { onMount, untrack } from 'svelte'
-  import { pairingProbe, pairingComplete, type PairingProbe } from './app.svelte'
+  import { pairingProbe, pairingStart, pairingComplete, type PairingProbe, type PairingStart } from './app.svelte'
   import Fingerprint from './Fingerprint.svelte'
   import { RelayError } from './relay'
+  import { renderSVG } from 'uqr'
 
   let {
     onDone,
@@ -23,6 +24,17 @@
   let error = $state('')
   let probe = $state<PairingProbe | null>(null)
   let stepText = $state('')
+
+  // Show-a-code mode: this device has no camera (a laptop, typically), so
+  // it displays the code and the device holding the account scans it. The
+  // secret is generated here; the other side only ever receives it through
+  // the QR or typed groups, exactly as in the forward direction.
+  let showing = $state(false)
+  let shown = $state<PairingStart | null>(null)
+  let showLeft = $state(600)
+  /** The QR payload: this app's origin, the relay, and the code. */
+  const showLink = $derived(shown ? `${location.origin}/#pair=${encodeURIComponent(host.trim())}&code=${shown.code}` : '')
+  let showStop = false
 
   // QR scanning is best-effort: only offered where BarcodeDetector exists.
   let canScan = $state(false)
@@ -85,6 +97,54 @@
     stopCamera()
   }
 
+  async function showCode() {
+    showing = true
+    error = ''
+    if (!host.trim()) host = 'stillpost.dev'
+    try {
+      shown = await pairingStart()
+      showLeft = 600
+      showStop = false
+      void waitBeacon()
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+      showing = false
+    }
+  }
+
+  /** Polls until the account holder publishes the beacon for this code,
+   * then hands the session to the normal confirm flow. */
+  async function waitBeacon() {
+    while (!showStop && showLeft > 0) {
+      await new Promise((r) => setTimeout(r, 2500))
+      if (showStop) return
+      showLeft -= 2.5
+      try {
+        probe = await pairingProbe(host.trim(), shown!.code)
+        showing = false
+        step = 'confirm'
+        return
+      } catch (e) {
+        if (e instanceof RelayError && e.status !== 'PAIRING_NOT_FOUND') {
+          error = e.message
+          showing = false
+          return
+        }
+        /* not published yet: keep waiting */
+      }
+    }
+    if (!showStop) {
+      error = 'The pairing window closed. Show a fresh code.'
+      showing = false
+    }
+  }
+
+  function cancelShow() {
+    showStop = true
+    showing = false
+    shown = null
+  }
+
   async function probe_() {
     busy = true
     error = ''
@@ -140,7 +200,7 @@
   </section>
 
   <section class="panel">
-    {#if step === 'form'}
+    {#if step === 'form' && !showing}
       <form class="stack" onsubmit={(e) => (e.preventDefault(), probe_())}>
         <h2>Enter the pairing code</h2>
         <p class="muted lede">On your other device, open Stillpost, choose the relay, then <b>Add a device</b>.</p>
@@ -167,10 +227,25 @@
           {#if canScan && !busy}
             <button type="button" class="btn quiet" onclick={startScan}>Scan a QR code</button>
           {/if}
+          <button type="button" class="btn quiet" onclick={showCode}>Show a code instead</button>
           <button type="button" class="btn quiet" onclick={onCancel}>Back</button>
         </div>
         {#if scanError}<p class="muted small">{scanError}</p>{/if}
       </form>
+    {:else if showing && shown}
+      <div class="stack">
+        <h2>Show this to your other device</h2>
+        <p class="muted lede">On the device holding the account, choose <b>Add a device</b>, then <b>Scan the new device's code</b>.</p>
+        <label class="stack tight">
+          <span class="label">Relay the account lives on</span>
+          <input class="field" bind:value={host} placeholder="stillpost.dev" autocomplete="url" spellcheck="false" />
+        </label>
+        <div class="qr">{@html showLink ? renderSVG(showLink, { pixelSize: 6, border: 2, whiteColor: '#ffffff', blackColor: '#12152a' }) : ''}</div>
+        <p class="code-groups tabular">{shown.code}</p>
+        <p class="muted small">Waiting for {host.trim()} — {Math.max(0, Math.ceil(showLeft / 60))} minutes left. The relay sees only a hash of this code.</p>
+        {#if error}<p class="error" role="alert">{error}</p>{/if}
+        <div class="actions"><button type="button" class="btn quiet" onclick={cancelShow}>Cancel</button></div>
+      </div>
     {:else if step === 'confirm' && probe}
       <div class="stack">
         <h2>Join this account?</h2>

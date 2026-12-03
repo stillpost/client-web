@@ -97,6 +97,8 @@ export interface Contact {
   addresses: Record<string, string>
   /** Set when an address we knew now resolves to a different account. */
   identityWarning?: string
+  /** Unix time until which this contact last looked typing (ephemeral). */
+  typingUntil?: number
   /** Published profiles, per relay: relay id -> highest-sequence view. */
   profiles?: Record<string, ProfileView>
 }
@@ -131,6 +133,16 @@ export interface Message {
   /** Outbox (§15): automatic retries for transient failures. */
   attempts?: number
   nextTry?: number
+  /** When the peer acknowledged reading this letter (read receipt). */
+  readAt?: number
+  /** When the author revised this letter's text (edit). */
+  editedAt?: number
+  /** Withdrawn by the author: content is gone everywhere it reached. */
+  retracted?: boolean
+  /** emoji -> accounts that reacted (account ids, insertion order). */
+  reactions?: Record<string, string[]>
+  /** Set on letters that shared a sticker/emoji pack (content type 11). */
+  packShare?: { name: string; count: number }
 }
 
 export interface Conversation {
@@ -222,6 +234,26 @@ export interface Vault {
   /** Sender keys for groups not yet joined (state may arrive second). */
   orphanChains: ReceivingChain[]
   heldTexts: HeldText[]
+  /** Sticker and emoji collections: own (images stored locally) and imported. */
+  packs: Pack[]
 }
 
-export const emptyVault = (): Vault => ({ version: 1, relays: [], contacts: {}, conversations: {}, groups: {}, orphanChains: [], heldTexts: [] })
+export interface PackItem {
+  /** Shortcode for emoji use, display name for stickers. */
+  name: string
+  role: 'sticker' | 'emoji'
+  /** Full attachment manifest: file id, key, digest, size, presentation. */
+  manifest: Record<string, any>
+  /** Where the ciphertext already sits; own packs upload on first use. */
+  locations: { server_id: string; transfer_id: string }[]
+}
+
+export interface Pack {
+  id: string
+  name: string
+  /** Own packs keep their plaintext chunks locally; imported ones don't. */
+  own: boolean
+  items: PackItem[]
+}
+
+export const emptyVault = (): Vault => ({ version: 1, relays: [], contacts: {}, conversations: {}, groups: {}, orphanChains: [], heldTexts: [], packs: [] })
