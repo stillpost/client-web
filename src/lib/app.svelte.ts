@@ -858,6 +858,18 @@ export async function sendEdit(convId: string, messageId: string, text: string) 
 }
 
 /** Withdraws a sent letter everywhere it was delivered. */
+/** Removes a letter from this device only: nothing is sent, nobody else
+ * is affected, and any attachment bytes stored here go with it. A reply
+ * quoting it degrades to "No longer on this device". */
+export async function deleteMessageLocally(convId: string, messageId: string) {
+  const conv = app.vault.conversations[convId]
+  const i = conv?.messages.findIndex((m) => m.id === messageId)
+  if (!conv || i === undefined || i < 0) return
+  const [m] = conv.messages.splice(i, 1)
+  if (m.attachment) void deleteFile(m.attachment.manifest.file_id)
+  await persist()
+}
+
 export async function sendRetract(convId: string, messageId: string) {
   const conv = app.vault.conversations[convId]
   const relay = relayById(conv?.relayId ?? null)
@@ -871,6 +883,8 @@ export async function sendRetract(convId: string, messageId: string) {
   target.retracted = true
   target.text = ''
   await persist()
+  // A withdrawn attachment is dead weight on this device too.
+  if (target.attachment) void deleteFile(target.attachment.manifest.file_id)
   try {
     await revisionTo(relay, contact, CT_RETRACT, toHex(raw), MESSAGE_TTL, true)
   } catch {
@@ -1802,6 +1816,11 @@ export async function sendFile(convId: string, file: File | Blob, opts: { name?:
     const contact = app.vault.contacts[conv.contactId]
     if (relay && contact) await deliver(relay, contact, m)
   }
+  // The ciphertext is on the relay and the letter is out: the sender's local
+  // plaintext chunks are dead weight. A 5 GB upload would otherwise sit in
+  // IndexedDB forever. Re-opening the letter re-downloads it, exactly like
+  // on any other device. Failed sends keep their chunks for the retry.
+  if (m.state === 'sent' && m.attachment) void deleteFile(m.attachment.manifest.file_id)
 }
 
 /** Object URL for a stored, verified file, or undefined. */

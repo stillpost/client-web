@@ -107,12 +107,29 @@ export async function eraseVault(): Promise<void> {
 const blobKey = (fileId: string, index: number) => `blob:${fileId}:${index.toString().padStart(6, '0')}`
 
 export async function putChunk(fileId: string, index: number, bytes: Uint8Array): Promise<void> {
+  await putChunks(fileId, index, [bytes])
+}
+
+/** Writes several chunks in ONE transaction. A 5 GB file is 5,000 chunks;
+ * one transaction each makes the browser's write buffer balloon and the
+ * page jank. Encryption runs first (it must: a transaction auto-closes if
+ * its requests are queued from async work), then a single relaxed-durability
+ * transaction writes every sealed record. */
+export async function putChunks(fileId: string, start: number, chunks: Uint8Array[]): Promise<void> {
   const db = await (dbp ??= open())
   const key = await (keyp ??= wrapKey())
-  const name = blobKey(fileId, index)
-  const iv = crypto.getRandomValues(new Uint8Array(12))
-  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(name) }, key, bytes as Uint8Array<ArrayBuffer>)
-  await put(db, name, { iv, ct })
+  const records = await Promise.all(chunks.map(async (bytes, i) => {
+    const name = blobKey(fileId, start + i)
+    const iv = crypto.getRandomValues(new Uint8Array(12))
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(name) }, key, bytes as Uint8Array<ArrayBuffer>)
+    return { name, value: { iv, ct } }
+  }))
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite', { durability: 'relaxed' })
+    for (const r of records) tx.objectStore(STORE).put(r.value, r.name)
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error)
+  })
 }
 
 export async function getChunk(fileId: string, index: number): Promise<Uint8Array<ArrayBuffer> | null> {
