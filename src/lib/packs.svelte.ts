@@ -13,6 +13,7 @@
 import { core } from './core'
 import { app } from './app.svelte'
 import * as att from './attachments'
+import { getFile } from './vault'
 import type { AttachmentRef, Identity, Relay } from './types'
 import type { Pack, PackItem } from './types'
 
@@ -120,7 +121,7 @@ export function importPack(decoded: DecodedPack): Pack {
  * verified from the relay. */
 export async function itemBytes(id: Identity, relays: Relay[], item: PackItem): Promise<Blob> {
   const a: AttachmentRef = { manifest: item.manifest, locations: item.locations, kind: 'image', status: 'ready' }
-  const stored = await att.getFile(item.manifest.file_id, item.manifest.chunk_count, item.manifest.media_type || 'image/png')
+  const stored = await getFile(item.manifest.file_id, item.manifest.chunk_count, item.manifest.media_type || 'image/png')
   if (stored) return stored
   return att.download(id, relays, a, () => {})
 }

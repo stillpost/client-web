@@ -89,6 +89,50 @@ export interface Call {
 
 export const calls = $state({ current: null as Call | null })
 
+/** Audio routing: which output device plays the far end and which
+ * microphone they hear. Empty ids mean the system default. */
+export const audioRoute = $state({ outputId: '', micId: '' })
+
+export const supportsOutputPick = () =>
+  typeof HTMLAudioElement !== 'undefined' && 'setSinkId' in HTMLAudioElement.prototype
+
+export async function listAudioDevices(): Promise<{ outputs: MediaDeviceInfo[]; mics: MediaDeviceInfo[] }> {
+  if (!navigator.mediaDevices?.enumerateDevices) return { outputs: [], mics: [] }
+  try {
+    const all = await navigator.mediaDevices.enumerateDevices()
+    return {
+      outputs: all.filter((d) => d.kind === 'audiooutput' && d.deviceId),
+      mics: all.filter((d) => d.kind === 'audioinput' && d.deviceId),
+    }
+  } catch {
+    return { outputs: [], mics: [] }
+  }
+}
+
+/** Switches the microphone: capture from the chosen device and swap the
+ * track into every leg without renegotiating. */
+export async function pickMic(deviceId: string) {
+  const c = calls.current
+  if (!c?.local || c.status === 'ended') return
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: deviceId ? { deviceId: { exact: deviceId } } : browserDsp(true),
+    video: false,
+  })
+  const track = stream.getAudioTracks()[0]
+  if (!track) return
+  track.enabled = !c.muted
+  const old = c.local.getAudioTracks()[0]
+  await Promise.allSettled(
+    [...legs.values()].flatMap((l) => (l.pc?.getSenders() ?? []).filter((s) => s.track?.kind === 'audio').map((s) => s.replaceTrack(track))),
+  )
+  if (old) {
+    c.local.removeTrack(old)
+    old.stop()
+  }
+  c.local.addTrack(track)
+  audioRoute.micId = deviceId
+}
+
 // Non-reactive, secret-bearing state.
 interface Leg {
   id: string

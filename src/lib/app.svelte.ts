@@ -207,6 +207,12 @@ export async function pairingStart(): Promise<PairingStart> {
   return core<PairingStart>('pairing_new')
 }
 
+/** Recovers secret + beacon key from a typed or scanned code — how the
+ * account holder adopts a code that the NEW device generated. */
+export async function pairingKey(code: string): Promise<PairingStart> {
+  return core<PairingStart>('pairing_key', { code })
+}
+
 /** Epoch of this account's current root manifest on the relay. */
 async function accountEpoch(relay: Relay, id: Identity): Promise<number> {
   const b = await control<{ manifest: string }>(id, relay.info, relay.url, Op.lookup, { address: addressOf(relay) })
@@ -2288,9 +2294,71 @@ export async function syncRelay(relay: Relay) {
     }
     void refreshProfiles(relay)
   } catch (e) {
+    // A wiped or restored relay no longer knows this account. The relay
+    // answers an unregistered device with a bare framing error, so ask the
+    // directory instead: if our own handle is free, the account is gone —
+    // and the keys are still here, so put it back: same root, same ID,
+    // same address, profile re-published from what this device signed.
+    if (relay.account && !reRegistering.has(relay.id)) {
+      const gone = await ownHandleFree(relay).catch(() => false)
+      if (gone) {
+        try {
+          await reregister(relay)
+          void syncRelay(relay)
+          return
+        } catch (e2) {
+          e = e2
+        }
+      }
+    }
     relay.syncError = e instanceof Error ? e.message : String(e)
   } finally {
     syncing.delete(relay.id)
+  }
+}
+
+const reRegistering = new Set<string>()
+
+/** True when this account's own handle no longer resolves to an account
+ * on the relay — the signature of a wiped or replaced store. */
+async function ownHandleFree(relay: Relay): Promise<boolean> {
+  try {
+    await control(await identity(), relay.info, relay.url, Op.handleCheck, { unregistered: true, handle: relay.account!.username })
+    return true // the probe only succeeds when the handle is free
+  } catch (e) {
+    if (e instanceof RelayError && e.status === 'USERNAME_UNAVAILABLE') return false
+    throw e
+  }
+}
+
+
+/** Registers this device's account again on a relay that lost it, and
+ * rebuilds what the relay kept: prekeys, manifest, published profile. */
+async function reregister(relay: Relay): Promise<void> {
+  const id = await identity()
+  const { manifest } = await core<{ manifest: string }>('manifest', { identity: id, now: now() })
+  const prekeys = await makePrekeys(id, PREKEY_TARGET)
+  const reg = await control<{ username: string; account_id: string }>(id, relay.info, relay.url, Op.register, {
+    username: relay.account!.username,
+    manifest,
+    prekeys: prekeys.records,
+  })
+  if (reg.account_id !== id.account_id) throw new Error('The relay registered a different account than this device holds. Aborted.')
+  relay.account!.prekeys = prekeys.keep
+  await persist()
+  const prev = relay.account!.profile
+  if (prev) {
+    let avatar: { bytes: Uint8Array; type: string } | 'keep' | null = null
+    if (prev.avatar && prev.avatarUrl?.startsWith('data:')) {
+      const [head, b64] = prev.avatarUrl.split(',')
+      const raw = atob(b64)
+      const bytes = new Uint8Array(raw.length)
+      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
+      avatar = { bytes, type: head.slice(5).split(';')[0] }
+    }
+    await publishProfile(relay.id, { ...prev.text }, avatar).catch(() => {
+      /* the profile is cosmetic; the account works without it */
+    })
   }
 }
 

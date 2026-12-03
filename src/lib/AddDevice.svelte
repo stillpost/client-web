@@ -6,20 +6,23 @@
   import { renderSVG } from 'uqr'
   import {
     pairingStart,
+    pairingKey,
     pairingOpen,
     pairingPoll,
     pairingRequestInfo,
     pairingApprove,
+    app,
     relayById,
     type PairingStart,
     type PairingReadResult,
     type PairingRequestInfo,
   } from './app.svelte'
   import { RelayError } from './relay'
+  import { scanQr, parsePairPayload } from './qrscan'
 
   let { relayId, onDone }: { relayId: string; onDone: () => void } = $props()
 
-  type Phase = 'opening' | 'waiting' | 'request' | 'approving' | 'added' | 'failed'
+  type Phase = 'opening' | 'waiting' | 'request' | 'approving' | 'added' | 'failed' | 'scanmode'
   let phase = $state<Phase>('opening')
   let error = $state('')
   let start = $state<PairingStart | null>(null)
@@ -29,6 +32,17 @@
   let requestBlob = $state('')
   let left = $state(600) // seconds of the 10-minute beacon window
   let stop = false
+
+  // Scan mode (the WhatsApp-Web direction): the NEW device shows a code —
+  // it may have no camera, a laptop typically doesn't — and this device,
+  // holding the account, scans or pastes it. The secret is generated on
+  // the new device; this side recovers it from the code, publishes the
+  // beacon on the named relay, and approves as usual. The relay sees only
+  // a hash, same as the forward direction.
+  let scanVideo = $state<HTMLVideoElement>()
+  let paste = $state('')
+  let scanning = $state(false)
+  let scanStop = false
 
   const relay = $derived(relayById(relayId))
   const codeGroups = $derived(start?.code.split('-') ?? [])
@@ -60,6 +74,67 @@
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
       phase = 'failed'
+    }
+  }
+
+  function startScanMode() {
+    phase = 'scanmode'
+    error = ''
+    paste = ''
+  }
+
+  function backToWaiting() {
+    scanStop = true
+    scanning = false
+    phase = 'opening'
+    void open()
+  }
+
+  /** Camera loop: decode frames until one carries a pairing payload. */
+  async function scanCamera() {
+    if (!scanVideo) return
+    scanning = true
+    scanStop = false
+    error = ''
+    try {
+      const raw = await scanQr(scanVideo, (r) => parsePairPayload(r) !== null, () => scanStop)
+      scanning = false
+      await adoptScanned(raw)
+    } catch (e) {
+      scanning = false
+      error = e instanceof Error ? e.message : String(e)
+    }
+  }
+
+  function cancelScanMode() {
+    scanStop = true
+    scanning = false
+    phase = 'opening'
+    void open()
+  }
+
+  /** Takes a scanned or pasted payload and runs the approval flow on it. */
+  async function adoptScanned(raw: string) {
+    const parsed = parsePairPayload(raw)
+    if (!parsed) {
+      error = "That doesn't look like a pairing code."
+      return
+    }
+    const target = app.vault.relays.find((r) => r.host === parsed.host && r.account)
+      ?? (parsed.host === relay?.host ? relay : null)
+    if (!target?.account) {
+      error = `You have no account on ${parsed.host}. Add this device from a relay you belong to.`
+      return
+    }
+    try {
+      const key = await pairingKey(parsed.code)
+      start = { secret: key.secret, code: key.code, beacon_key: key.beacon_key }
+      await pairingOpen(target.id, start.secret, start.beacon_key)
+      left = 600
+      phase = 'waiting'
+      void poll()
+    } catch (e) {
+      error = e instanceof RelayError ? e.message : e instanceof Error ? e.message : String(e)
     }
   }
 
@@ -114,6 +189,24 @@
 <div class="add">
   {#if phase === 'opening'}
     <p class="muted">Preparing a pairing code…</p>
+    <div class="row"><button class="btn quiet" onclick={startScanMode}>Scan the new device's code instead</button></div>
+  {:else if phase === 'scanmode'}
+    <h2>Scan the new device's code</h2>
+    <p class="muted">On the new device, choose <b>Show a code instead</b> and hold its QR up to the camera. You can also paste the code it displays.</p>
+    <div class="cam"><video bind:this={scanVideo} playsinline muted></video></div>
+    {#if !scanning}
+      <div class="row"><button class="btn" onclick={scanCamera}>Start camera</button></div>
+    {:else}
+      <div class="row"><button class="btn quiet" onclick={cancelScanMode}>Stop</button></div>
+    {/if}
+    <form class="stack" onsubmit={(e) => (e.preventDefault(), paste.trim() && adoptScanned(paste))}>
+      <label class="stack tight">
+        <span class="label">Or paste the code</span>
+        <input class="field" bind:value={paste} placeholder="XXXX-XXXX-XXXX-… or the full link" autocomplete="off" spellcheck="false" />
+      </label>
+      <div class="row"><button class="btn" disabled={!paste.trim()}>Use this code</button></div>
+    </form>
+    {#if error}<p class="error" role="alert">{error}</p>{/if}
   {:else if phase === 'failed'}
     <h2>Pairing stopped</h2>
     <p class="error" role="alert">{error}</p>
@@ -142,6 +235,7 @@
           <div class="pulse" aria-hidden="true"></div>
           <p class="muted">Waiting for the other device…</p>
         </div>
+        <button class="btn quiet small-btn" onclick={startScanMode}>Scan the new device's code instead</button>
       {:else if request}
         <div class="ask">
           <p>
@@ -178,6 +272,19 @@
   .add {
     display: grid;
     gap: 1.1rem;
+  }
+  .cam {
+    display: grid;
+    place-items: center;
+    background: #000;
+    border-radius: 12px;
+    overflow: hidden;
+    aspect-ratio: 4 / 3;
+  }
+  .cam video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
   }
   h2 {
     font-size: var(--t-lg);
