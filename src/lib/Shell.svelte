@@ -1124,12 +1124,20 @@
     width: 100%; /* the dialog owns the width; a fixed one overflowed by the border */
   }
   .set-nav {
+    position: relative; /* the ✕ anchors here, not to the title block */
     border-right: 1px solid var(--rule);
     padding: 1.2rem 0.9rem;
     display: grid;
     gap: 1rem;
     align-content: start;
     min-width: 0;
+  }
+  .set-nav .identity {
+    position: static;
+  }
+  .set-nav .sheet-x {
+    top: 1.2rem;
+    right: 0.4rem;
   }
   .set-nav .identity {
     /* The ✕ is absolute at this block's top-right; reserve its width so
@@ -1208,8 +1216,10 @@
   .set-back {
     display: none;
   }
-  @media (max-width: 760px) {
-    /* Full-screen settings on phones: a page, not a floating card. */
+  @media (max-width: 760px), (max-height: 540px) {
+    /* Full-screen settings on phones: a page, not a floating card. A
+       landscape phone is wide but short - the height clause catches it,
+       or it would get the desktop modal floating mid-screen. */
     dialog.set-dlg {
       width: 100vw;
       max-width: none;
