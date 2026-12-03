@@ -2,6 +2,7 @@
   // Message composer: text, files (picker, paste, drop), and voice notes.
   // Files are staged with an optional caption before anything is sent.
   import { formatSize } from './attachments'
+  import { compressImage, compressible, asFile, type Compressed } from './compress'
   import { browserDsp, cleanVoice } from './voice'
   import { app, sendSticker, sharePackTo } from './app.svelte'
   import { itemUrl } from './packs.svelte'
@@ -36,7 +37,12 @@
   let draft = $state('')
   // Editing seeds the composer with the letter's current text.
   $effect(() => { if (edit) draft = edit.text })
-  let staged = $state<{ file: File; url?: string }[]>([])
+  let staged = $state<{ file: File; url?: string; compress?: boolean; compressed?: Compressed; busy?: boolean }[]>([])
+  // The global preference: when on, images stage with compression already
+  // chosen. Per-file the user can still toggle each one; the chip shows
+  // the original and the compressed size side by side. Read at attach time:
+  // localStorage is not reactive, and the preference changes in Settings.
+  const autoCompress = () => typeof localStorage !== 'undefined' && localStorage.getItem('sp-compress') === 'on'
   let picker = $state<HTMLInputElement>()
   let dragging = $state(false)
 
@@ -56,7 +62,31 @@
   let cancelled = false
 
   export function addFiles(files: FileList | File[]) {
-    for (const f of files) staged.push({ file: f, url: f.type.startsWith('image/') || f.type.startsWith('video/') ? URL.createObjectURL(f) : undefined })
+    for (const f of files) {
+      const compress = compressible(f)
+      staged.push({ file: f, url: f.type.startsWith('image/') || f.type.startsWith('video/') ? URL.createObjectURL(f) : undefined, compress: compress ? autoCompress() : undefined })
+      if (compress) void measure(staged.length - 1)
+    }
+  }
+
+  /** Sizes an image both ways ahead of sending, so the choice is informed:
+   * the chip shows 1.8 MB → 240 KB before the letter goes anywhere. */
+  async function measure(i: number) {
+    const s = staged[i]
+    if (!s?.compress) return
+    s.busy = true
+    try {
+      s.compressed = (await compressImage(s.file)) ?? undefined
+    } finally {
+      s.busy = false
+    }
+  }
+
+  function toggleCompress(i: number) {
+    const s = staged[i]
+    if (s.compress === undefined) return
+    s.compress = !s.compress
+    if (s.compress && !s.compressed) void measure(i)
   }
 
   function unstage(i: number) {
@@ -67,8 +97,11 @@
   function submit(e?: Event) {
     e?.preventDefault()
     if (staged.length) {
-      onFiles(staged.map((s) => s.file), draft)
-      for (const s of staged) if (s.url) URL.revokeObjectURL(s.url)
+      onFiles(
+        staged.map((s) => (s.compress && s.compressed ? asFile(s.compressed, s.file) : s.file)),
+        draft,
+      )
+      for (const s of staged) if (s.url) URL.revokeObjectURL(s.url!)
       staged = []
       draft = ''
       return
@@ -160,7 +193,18 @@
             <span class="doc tabular">{(s.file.name.split('.').pop() ?? '').slice(0, 4).toUpperCase() || 'FILE'}</span>
           {/if}
           <span class="sname">{s.file.name}</span>
-          <span class="ssize tabular">{formatSize(s.file.size)}</span>
+          {#if s.compress !== undefined}
+            <button type="button" class="compress" class:on={s.compress} onclick={() => toggleCompress(i)} disabled={s.busy} aria-pressed={s.compress} title={s.compress ? 'Sending the smaller copy' : 'Sending the original'}>
+              {#if s.busy}
+                Shrinking…
+              {:else if s.compress && s.compressed}
+                <span class="tabular">{formatSize(s.file.size)} → {formatSize(s.compressed.blob.size)}</span>
+              {:else}
+                Compress
+              {/if}
+            </button>
+          {/if}
+          <span class="ssize tabular">{formatSize(s.compress && s.compressed ? s.compressed.blob.size : s.file.size)}</span>
           <button type="button" class="x" onclick={() => unstage(i)} aria-label="Remove {s.file.name}">×</button>
         </li>
       {/each}
@@ -337,6 +381,25 @@
   .ssize {
     font-size: var(--t-xs);
     color: var(--graphite);
+  }
+  .compress {
+    border: 1px solid var(--rule);
+    border-radius: 999px;
+    background: none;
+    color: var(--graphite);
+    font-size: var(--t-xs);
+    padding: 0.1rem 0.5rem;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .compress.on {
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    background: var(--accent-wash);
+  }
+  .compress:disabled {
+    opacity: 0.6;
+    cursor: default;
   }
   .x {
     position: absolute;
