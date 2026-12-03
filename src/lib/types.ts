@@ -135,6 +135,10 @@ export interface Message {
   nextTry?: number
   /** When the peer acknowledged reading this letter (read receipt). */
   readAt?: number
+  /** When the author revised this letter's text (edit). */
+  editedAt?: number
+  /** Withdrawn by the author: content is gone everywhere it reached. */
+  retracted?: boolean
 }
 
 export interface Conversation {

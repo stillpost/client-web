@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte'
-  import { app, relayById, contactName, strangerName, profileOf, lookalikeOf, send, retry, markRead, markVerified, unverify, safetyCode, setNickname, sendFile, isTyping, sendTyping } from './app.svelte'
+  import { app, relayById, contactName, strangerName, profileOf, lookalikeOf, send, retry, markRead, markVerified, unverify, safetyCode, setNickname, sendFile, isTyping, sendTyping, sendEdit, sendRetract, forwardMessage } from './app.svelte'
   import type { Conversation, Message } from './types'
   import Postmark from './Postmark.svelte'
   import Avatar from './Avatar.svelte'
@@ -17,6 +17,7 @@
   let verifyDialog = $state<HTMLDialogElement>()
   let code = $state('')
   let contactDialog = $state<HTMLDialogElement>()
+  let fwdDialog = $state<HTMLDialogElement>()
   let nameDraft = $state('')
   // The payload outlives the open flag: a Svelte 5 {#if} branch can
   // re-evaluate its props as it tears down, and a nulled payload would
@@ -24,6 +25,8 @@
   let menu = $state<{ x: number; y: number; id: string } | null>(null)
   let menuOpen = $state(false)
   let reply = $state<Message | null>(null)
+  let editing = $state<Message | null>(null)
+  let forwarding = $state<Message | null>(null)
 
   const contact = $derived(app.vault.contacts[conv.contactId])
   const relay = $derived(relayById(conv.relayId))
@@ -197,11 +200,14 @@
                     <span class="q-text">{quoted ? (quoted.text || '(attachment)') : 'No longer on this device'}</span>
                   </button>
                 {/if}
-                {#if m.text || !m.attachment}
+                {#if m.retracted}
+                  <div class="bubble retracted">Letter withdrawn</div>
+                {:else if m.text || !m.attachment}
                   <div class="bubble md">
                     {@html renderMarkdown(m.text)}
                     <span class="time tabular">
                       {formatTime(m.at)}
+                      {#if m.editedAt}<span class="edited">edited</span>{/if}
                       {#if m.from === 'me'}
                         {#if m.state === 'sent' && m.readAt}
                           <svg viewBox="0 0 16 16" width="13" height="12" aria-label="Read"><path d="M2.5 8.5l2.6 2.6L11 5.5M7 11.2l.6.5 6.4-7.4" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -241,7 +247,7 @@
       </ol>
     {/each}
   </div>
-  <Composer placeholder="Write a letter" reply={reply ? { name: reply.from === 'me' ? 'You' : contactName(contact, conv.relayId), text: reply.text } : null} onCancelReply={() => (reply = null)} onText={(t) => { void send(conv.id, t, reply?.id); reply = null }} onFiles={sendFiles} onVoice={(b) => sendFile(conv.id, b, { name: 'Voice note', voice: true })} onTyping={() => sendTyping(conv.id)} />
+  <Composer placeholder="Write a letter" reply={reply ? { name: reply.from === 'me' ? 'You' : contactName(contact, conv.relayId), text: reply.text } : null} onCancelReply={() => (reply = null)} edit={editing ? { name: 'You', text: editing.text } : null} onCancelEdit={() => (editing = null)} onText={(t) => { if (editing) { void sendEdit(conv.id, editing.id, t); editing = null } else { void send(conv.id, t, reply?.id); reply = null } }} onFiles={sendFiles} onVoice={(b) => sendFile(conv.id, b, { name: 'Voice note', voice: true })} onTyping={() => sendTyping(conv.id)} />
 </div>
 
 {#if menuOpen && menu}
@@ -253,10 +259,28 @@
     items={[
       { label: 'Reply', run: () => { if (target) reply = target } },
       { label: 'Copy text', run: () => void navigator.clipboard.writeText(target?.text ?? '') },
+      { label: 'Forward', run: () => { if (target && !target.retracted) { forwarding = target; fwdDialog?.showModal() } } },
+      ...(target?.from === 'me' && !target.retracted && !target.attachment
+        ? [{ label: 'Edit', run: () => { if (target) editing = target } },
+           { label: 'Withdraw', run: () => { if (target) void sendRetract(conv.id, target.id) } }]
+        : []),
     ]}
     onClose={() => (menuOpen = false)}
   />
 {/if}
+
+<dialog bind:this={fwdDialog}>
+  <div class="fwd">
+    <h2>Forward to</h2>
+    <ul class="fwd-list">
+      {#each Object.values(app.vault.conversations).filter((c) => c.id !== conv.id && (c.contactId || c.groupId)) as c (c.id)}
+        {@const name = c.groupId ? app.vault.groups[c.groupId]?.state.name ?? 'Group' : contact ? contactName(app.vault.contacts[c.contactId], c.relayId) : ''}
+        <li><button type="button" onclick={() => { if (forwarding) void forwardMessage(conv.id, forwarding.id, c.id); forwarding = null; fwdDialog?.close() }}><bdi>{name || c.id}</bdi></button></li>
+      {/each}
+    </ul>
+    <div class="row"><button class="btn quiet" onclick={() => { forwarding = null; fwdDialog?.close() }}>Cancel</button></div>
+  </div>
+</dialog>
 
 <dialog bind:this={contactDialog}>
   {#if contact}
@@ -730,6 +754,51 @@
   .problem {
     color: var(--wax);
     font-weight: 600;
+  }
+  .retracted {
+    color: var(--graphite);
+    font-style: italic;
+    background: var(--fog);
+  }
+  .edited {
+    font-size: var(--t-xs);
+    opacity: 0.8;
+    margin-right: 0.15rem;
+  }
+  .fwd {
+    padding: clamp(1.25rem, 4vw, 2rem);
+    display: grid;
+    gap: 1rem;
+    min-width: 16rem;
+  }
+  .fwd h2 {
+    font-size: var(--t-lg);
+    font-weight: 650;
+  }
+  .fwd-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0.15rem;
+    max-height: 50vh;
+    overflow-y: auto;
+  }
+  .fwd-list button {
+    width: 100%;
+    text-align: left;
+    padding: 0.55rem 0.7rem;
+    border: none;
+    background: none;
+    border-radius: var(--radius-s);
+    cursor: pointer;
+    font: inherit;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .fwd-list button:hover {
+    background: var(--fog);
   }
   .queued {
     font-weight: 600;
