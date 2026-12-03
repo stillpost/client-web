@@ -466,6 +466,10 @@
               <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 8h10M18 8h2M4 16h2M10 16h10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /><circle cx="16" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.7" /><circle cx="8" cy="16" r="2" fill="none" stroke="currentColor" stroke-width="1.7" /></svg>
               Preferences
             </button>
+            <button class="set-item" class:on={cat === 'blocked'} onclick={() => (setCat = 'blocked')}>
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.7" /><path d="M5.8 5.8l12.4 12.4" stroke="currentColor" stroke-width="1.7" /></svg>
+              Blocked
+            </button>
             <button class="set-item" class:on={cat === 'backup'} onclick={() => (setCat = 'backup')}>
               <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 4v10m0 0l-3.5-3.5M12 14l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /><path d="M5 17.5V19a1.5 1.5 0 001.5 1.5h11A1.5 1.5 0 0019 19v-1.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg>
               Backup
@@ -545,6 +549,19 @@
               <span>Shrink photos before sending</span>
             </label>
             <p class="muted small">Photos are downscaled and re-encoded on this device before upload, typically 3-10× smaller. Screenshots and small images pass through untouched. You can still choose per photo in the composer.</p>
+          {:else if cat === 'blocked'}
+            <h3 class="set-title">Blocked</h3>
+            {@const blocked = Object.values(app.vault.contacts).filter((c) => c.blockedAt)}
+            {#if blocked.length === 0}
+              <p class="muted small">Nobody is blocked. Blocked contacts' letters are dropped on arrival - never decrypted, never shown, never counted as unread.</p>
+            {:else}
+              {#each blocked as bc (bc.accountId)}
+                <div class="pack-row">
+                  <span><bdi>{bc.nickname ?? bc.accountId.slice(0, 12) + '…'}</bdi> <span class="muted small">· blocked {formatWhen(bc.blockedAt ?? 0, true)}</span></span>
+                  <button class="btn quiet small-btn" onclick={() => { delete bc.blockedAt }}>Unblock</button>
+                </div>
+              {/each}
+            {/if}
           {:else if cat === 'backup'}
             <h3 class="set-title">Backup</h3>
             <p class="muted small">
@@ -904,7 +921,10 @@
     overflow-y: auto;
   }
   .search {
-    margin: 0.5rem 0;
+    /* The list column carries 0.5rem; the composer and the rows above
+       and below indent to 1rem. Match them or the field hangs out. */
+    margin: 0.5rem 1rem;
+    width: auto;
   }
   .conv {
     width: 100%;

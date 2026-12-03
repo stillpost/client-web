@@ -11,7 +11,8 @@
   import Gallery from './Gallery.svelte'
   import { renderMarkdown, onMarkdownClick } from './markdown'
   import { renderSVG } from 'uqr'
-  import { dayLabel, formatTime } from './time'
+  import { dayLabel, formatTime, formatWhen } from './time'
+  import { now } from './core'
 
   let { conv, onBack }: { conv: Conversation; onBack: () => void } = $props()
 
@@ -45,6 +46,7 @@
   let reply = $state<Message | null>(null)
   let editing = $state<Message | null>(null)
   let forwarding = $state<Message | null>(null)
+  let confirmBlock = $state(false)
 
   const contact = $derived(app.vault.contacts[conv.contactId])
   const relay = $derived(relayById(conv.relayId))
@@ -470,6 +472,20 @@
         </button>
         <button class="btn quiet" onclick={() => contactDialog?.close()}>Close</button>
       </div>
+      {#if !contact.self}
+        <div class="row block-row">
+          {#if contact.blockedAt}
+            <button class="btn quiet" onclick={() => { delete contact.blockedAt }}>Unblock</button>
+            <p class="muted small">Blocked since {formatWhen(contact.blockedAt, true)}. Their letters are dropped on arrival and never shown.</p>
+          {:else if confirmBlock}
+            <button class="btn danger" onclick={() => { contact.blockedAt = now(); confirmBlock = false }}>Block for real</button>
+            <button class="btn quiet" onclick={() => (confirmBlock = false)}>Cancel</button>
+            <p class="muted small">Their letters will be dropped on arrival and never shown. They can still write to the relay; you just won't see any of it.</p>
+          {:else}
+            <button class="btn danger" onclick={() => (confirmBlock = true)}>Block…</button>
+          {/if}
+        </div>
+      {/if}
     </div>
   {/if}
 </dialog>
