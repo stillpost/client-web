@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte'
-  import { app, relayById, contactName, strangerName, profileOf, lookalikeOf, send, retry, markRead, markVerified, unverify, safetyCode, setNickname, sendFile } from './app.svelte'
+  import { app, relayById, contactName, strangerName, profileOf, lookalikeOf, send, retry, markRead, markVerified, unverify, safetyCode, setNickname, sendFile, isTyping, sendTyping } from './app.svelte'
   import type { Conversation, Message } from './types'
   import Postmark from './Postmark.svelte'
   import Avatar from './Avatar.svelte'
@@ -31,6 +31,14 @@
   const verified = $derived(!!contact?.verifiedAt && !contact?.identityWarning)
   const profile = $derived(profileOf(contact, conv.relayId))
   const lookalike = $derived(contact ? lookalikeOf(contact, conv.relayId) : undefined)
+  // Typing notices age out on their own; this clock makes the header let
+  // go of them when they do.
+  let typingClock = $state(0)
+  $effect(() => {
+    const t = setInterval(() => (typingClock += 1), 1000)
+    return () => clearInterval(t)
+  })
+  const typingNow = $derived(!!contact && isTyping(contact.accountId) && typingClock >= 0)
 
   // Links from the profile (§31.5). Built only from validated values and
   // opened only when the user clicks.
@@ -121,7 +129,7 @@
       <Avatar id={conv.contactId} url={profile?.avatarUrl} size={44} label="" />
       <span class="who-text">
         <span class="name"><bdi>{contact ? contactName(contact, conv.relayId) : strangerName(conv.contactId)}</bdi></span>
-        {#if contact && contactName(contact, conv.relayId) !== address}<span class="addr">{address}</span>{/if}
+        {#if typingNow}<span class="addr typing">typing…</span>{:else if contact && contactName(contact, conv.relayId) !== address}<span class="addr">{address}</span>{/if}
       </span>
     </button>
     <button class="icon-btn" onclick={() => call(false)} disabled={!!calls.current} aria-label="Voice call" title="Voice call">
@@ -195,7 +203,9 @@
                     <span class="time tabular">
                       {formatTime(m.at)}
                       {#if m.from === 'me'}
-                        {#if m.state === 'sent'}
+                        {#if m.state === 'sent' && m.readAt}
+                          <svg viewBox="0 0 16 16" width="13" height="12" aria-label="Read"><path d="M2.5 8.5l2.6 2.6L11 5.5M7 11.2l.6.5 6.4-7.4" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                        {:else if m.state === 'sent'}
                           <svg viewBox="0 0 16 16" width="12" height="12" aria-label="Sent"><path d="M3 8.5l3 3 7-8" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" /></svg>
                         {:else if m.state === 'sending' || m.state === 'waiting'}
                           <svg viewBox="0 0 16 16" width="12" height="12" aria-label="Sending"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.6" fill="none" /><path d="M8 5v3.5l2.4 1.6" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" /></svg>
@@ -231,7 +241,7 @@
       </ol>
     {/each}
   </div>
-  <Composer placeholder="Write a letter" reply={reply ? { name: reply.from === 'me' ? 'You' : contactName(contact, conv.relayId), text: reply.text } : null} onCancelReply={() => (reply = null)} onText={(t) => { void send(conv.id, t, reply?.id); reply = null }} onFiles={sendFiles} onVoice={(b) => sendFile(conv.id, b, { name: 'Voice note', voice: true })} />
+  <Composer placeholder="Write a letter" reply={reply ? { name: reply.from === 'me' ? 'You' : contactName(contact, conv.relayId), text: reply.text } : null} onCancelReply={() => (reply = null)} onText={(t) => { void send(conv.id, t, reply?.id); reply = null }} onFiles={sendFiles} onVoice={(b) => sendFile(conv.id, b, { name: 'Voice note', voice: true })} onTyping={() => sendTyping(conv.id)} />
 </div>
 
 {#if menuOpen && menu}
@@ -490,6 +500,10 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .addr.typing {
+    color: var(--patina);
+    font-weight: 600;
   }
   .icon-btn {
     flex: none;
