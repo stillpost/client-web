@@ -417,6 +417,7 @@ import { formatSize } from './attachments'
                 <button
                   class="conv"
                   class:active={c.id === app.selectedConversation}
+                  class:pinned={!!c.pinned}
                   onclick={() => {
                     app.selectedConversation = c.id
                     markRead(c.id)
@@ -1042,6 +1043,17 @@ import { formatSize } from './attachments'
     background: none;
     cursor: pointer;
     text-align: left;
+  }
+  .conv.pinned .name::before {
+    content: '';
+    display: inline-block;
+    width: 0.55rem;
+    height: 0.55rem;
+    margin-right: 0.3rem;
+    border-radius: 999px;
+    background: var(--accent);
+    opacity: 0.75;
+    vertical-align: 0.08rem;
   }
   .conv:hover {
     background: color-mix(in srgb, var(--sheet) 70%, transparent);
