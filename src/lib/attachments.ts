@@ -3,6 +3,7 @@
 // key and uploaded as opaque ciphertext. Downloads verify every chunk and
 // the whole-file SHA-384 before anything is shown.
 import { core, coreBin, now, sha384Blob } from './core'
+import { compressAuto, compressWith, decompress, type CompFormat } from './compress'
 import { control, RelayError } from './relay'
 import type { AttachmentRef, Identity, Relay } from './types'
 import { deleteFile, getChunk, getFile, putChunks } from './vault'
@@ -95,14 +96,45 @@ export interface Prepared {
   kind: Kind
 }
 
+/** The global compression preference ("Compress files before sending").
+ * Read at attach time - localStorage is not reactive, and a stale read
+ * here once made the toggle look ignored. */
+function compressPref(): boolean {
+  return typeof localStorage !== 'undefined' && localStorage.getItem('sp-compress') === 'on'
+}
+
+/** The chosen compression format: 'auto' picks the smallest of the
+ * candidates; anything else is used as named. */
+function compFormat(): 'auto' | CompFormat {
+  const v = typeof localStorage !== 'undefined' ? localStorage.getItem('sp-comp-format') : null
+  return v === 'gzip' || v === 'deflate' || v === 'deflate-raw' ? v : 'auto'
+}
+
 /** Hashes the file, builds its manifest, and stores it locally (encrypted
- * under the vault key) so uploads can resume after a reload. */
+ * under the vault key) so uploads can resume after a reload. Generic files
+ * are compressed before hashing when the preference asks and the stream
+ * gains anything: the manifest then describes the compressed bytes (digest,
+ * size, chunks) while name and media type still describe the original,
+ * and label 18 names the format for the receiver. Media kinds are never
+ * compressed - players stream them by range of the original bytes. */
 export async function prepare(file: File | Blob, name: string, type: string, voice = false, onProgress?: (f: number) => void): Promise<Prepared> {
   const kind = kindOf(type, voice)
-  const digest = await sha384Blob(file, (d) => onProgress?.(0.3 * (d / Math.max(1, file.size))))
-  const base = await core<Record<string, any>>('attachment_new', { size: file.size, digest, name, media_type: type, expires_at: now() + TRANSFER_TTL })
+  let stored = file
+  let comp: string | undefined
+  if (kind === 'file' && compressPref()) {
+    onProgress?.(0.05)
+    const format = compFormat()
+    const picked = format === 'auto' ? await compressAuto(file) : await compressWith(file, format).then((b) => (b ? { blob: b, format } : null))
+    if (picked) {
+      stored = picked.blob
+      comp = picked.format
+    }
+  }
+  const digest = await sha384Blob(stored, (d) => onProgress?.(0.1 + 0.2 * (d / Math.max(1, stored.size))))
+  const base = await core<Record<string, any>>('attachment_new', { size: stored.size, digest, name, media_type: type, expires_at: now() + TRANSFER_TTL })
   const pres = await describe(file, kind)
   const manifest: Record<string, any> = { ...base, ...pres, kind }
+  if (comp) manifest.comp = comp
   const count = manifest.chunk_count as number
   // Batched writes: 16 chunks (16 MiB) per IndexedDB transaction keeps the
   // browser's write buffer small on multi-gigabyte files.
@@ -110,7 +142,7 @@ export async function prepare(file: File | Blob, name: string, type: string, voi
   for (let i = 0; i < count; i += BATCH) {
     const n = Math.min(BATCH, count - i)
     const chunks: Uint8Array[] = []
-    for (let j = 0; j < n; j++) chunks.push(new Uint8Array(await file.slice((i + j) * CHUNK, (i + j + 1) * CHUNK).arrayBuffer()))
+    for (let j = 0; j < n; j++) chunks.push(new Uint8Array(await stored.slice((i + j) * CHUNK, (i + j + 1) * CHUNK).arrayBuffer()))
     await putChunks(manifest.file_id, i, chunks)
     onProgress?.(0.3 + 0.2 * ((i + n) / count))
   }
@@ -191,7 +223,10 @@ export async function fetchChunk(id: Identity, relays: Relay[], att: AttachmentR
   return out.bytes
 }
 
-/** Downloads, verifies, and stores a received file; returns it as a Blob. */
+/** Downloads, verifies, and stores a received file; returns it as a Blob.
+ * A gzipped attachment (manifest label 18) is integrity-checked as its
+ * stored bytes, then decompressed before it reaches anything that reads
+ * it - the name and media type always describe the original. */
 export async function download(id: Identity, relays: Relay[], att: AttachmentRef, onProgress: (f: number) => void): Promise<Blob> {
   const m = att.manifest
   const count = m.chunk_count as number
@@ -199,10 +234,17 @@ export async function download(id: Identity, relays: Relay[], att: AttachmentRef
     await fetchChunk(id, relays, att, i)
     onProgress((i + 1) / count)
   }
-  const blob = await getFile(m.file_id, count, m.media_type || 'application/octet-stream')
+  const blob = await getFile(m.file_id, count, typeof m.comp === 'string' && m.comp ? 'application/octet-stream' : m.media_type || 'application/octet-stream')
   if (!blob) throw new Error('The downloaded file could not be read back.')
   // Whole-file digest (§14.6): any mismatch rejects the file.
   if ((await sha384Blob(blob)) !== m.digest) throw new RelayError('INTEGRITY', 'The file failed its integrity check and was discarded.')
+  if (m.comp === 'gzip' || m.comp === 'deflate' || m.comp === 'deflate-raw') {
+    try {
+      return await decompress(blob, m.comp)
+    } catch {
+      throw new RelayError('INTEGRITY', 'The compressed file could not be unpacked.')
+    }
+  }
   return blob
 }
 
