@@ -1765,6 +1765,7 @@ async function receiveGroupText(relay: Relay, item: FetchItem): Promise<boolean>
     autoFetch(conv.id, out.message_id)
     conv.messages.sort((a, b) => a.at - b.at)
     conv.updatedAt = Math.max(conv.updatedAt, out.created_at)
+    delete conv.archivedAt
     if (app.selectedConversation !== conv.id || document.hidden) conv.unread++
   }
   return true
@@ -2061,6 +2062,7 @@ async function handleItems(relay: Relay, id: Identity, items: FetchItem[]) {
           conv.messages.sort((a, b) => a.at - b.at)
           if (stored.attachment) autoFetch(conv.id, stored.id)
           conv.updatedAt = Math.max(conv.updatedAt, stored.at)
+          delete conv.archivedAt
         }
         acks.push(msg.message_id)
         continue
@@ -2113,6 +2115,7 @@ async function handleItems(relay: Relay, id: Identity, items: FetchItem[]) {
         conv.messages.sort((a, b) => a.at - b.at)
         autoFetch(conv.id, msg.message_id)
         conv.updatedAt = Math.max(conv.updatedAt, msg.created_at)
+        delete conv.archivedAt
         if (stored.from === 'them' && (app.selectedConversation !== conv.id || document.hidden)) conv.unread++
         mirrorMessage(relay, contact.accountId, stored, { root: item.sender_root_spki, username: item.sender_username })
       }
