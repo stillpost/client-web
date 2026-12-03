@@ -99,12 +99,25 @@
 
   // Group consecutive messages by day for date headings, and by sender
   // within a short window so runs from one person read as one block.
+  // Only a window of the newest letters renders; older ones load on
+  // demand at the top, so a years-long conversation opens fast.
   const GROUP_WINDOW = 5 * 60
+  const PAGE = 60
+  let windowSize = $state(PAGE)
+  const visible = $derived(conv.messages.slice(Math.max(0, conv.messages.length - windowSize)))
+  const hiddenCount = $derived(Math.max(0, conv.messages.length - visible.length))
+  async function loadEarlier() {
+    const el = scroller
+    const before = el ? el.scrollHeight - el.scrollTop : 0
+    windowSize += PAGE
+    await tick()
+    if (el) el.scrollTop = el.scrollHeight - before // stay anchored on the same letters
+  }
   const days = $derived.by(() => {
     type Item = { m: (typeof conv.messages)[number]; first: boolean; last: boolean }
     const out: { label: string; items: Item[] }[] = []
     let prev: (typeof conv.messages)[number] | null = null
-    for (const m of conv.messages) {
+    for (const m of visible) {
       const label = dayLabel(m.at)
       let day = out[out.length - 1]
       if (!day || day.label !== label) {
@@ -269,6 +282,12 @@
 
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="scroll" bind:this={scroller} onclick={onMarkdownClick}>
+    {#if hiddenCount > 0}
+      <button class="load-earlier" onclick={loadEarlier}>
+        Load {Math.min(PAGE, hiddenCount)} earlier letter{Math.min(PAGE, hiddenCount) === 1 ? '' : 's'}
+        {#if hiddenCount > PAGE}<span class="muted small"> · {hiddenCount} older still</span>{/if}
+      </button>
+    {/if}
     {#if conv.messages.length === 0}
       <div class="intro">
         <p>This conversation is end-to-end encrypted. Only {contact ? contactName(contact, conv.relayId) : 'they'} can open your letters.</p>
@@ -771,6 +790,22 @@
   /* Letters pile on the counter's near edge, not the far one. */
   .scroll > :first-child {
     margin-top: auto;
+  }
+  .load-earlier {
+    justify-self: center;
+    margin: 0.4rem 0 0.6rem;
+    padding: 0.35rem 0.9rem;
+    border: 1px solid var(--rule-strong);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--graphite);
+    font: inherit;
+    font-size: var(--t-sm);
+    cursor: pointer;
+  }
+  .load-earlier:hover {
+    color: var(--ink);
+    border-color: var(--ink);
   }
   .intro {
     max-width: 26rem;
