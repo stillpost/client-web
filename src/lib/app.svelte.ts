@@ -1973,13 +1973,20 @@ function inLane<T>(relayId: string, job: () => Promise<T>): Promise<T> {
 /** Watches the relay's own prekey count. Every delivery consumes one
  * one-time prekey invisibly to this device; a client that only trusts its
  * local count never replenishes, drains to zero, and becomes unreachable.
- * The count is a trigger, never a command: local private halves are never
- * deleted on its word, because an in-flight count can lag the device's own
- * upload and trimming would destroy keys that are still live on the relay.
- * They are bytes apiece; the expiry sweep handles staleness. True when the
- * relay says the pool is low and a replenish should run. */
-function poolLow(left: number | undefined): boolean {
-  return typeof left === 'number' && left < PREKEY_LOW_WATER
+ * Two conditions call for a fresh pool, and since uploads replace the
+ * device's unreserved pool relay-side, a re-upload also clears orphans:
+ * - low: the relay says fewer than the low-water mark remain.
+ * - orphaned: the relay holds MORE unreserved prekeys than this device has
+ *   private halves for. Those letters arrive undecryptable and are dropped
+ *   silently - the exact signature of a pool whose halves were lost (a
+ *   buggy purge, a restored vault). Replacing the pool heals it.
+ * The count is never allowed to DELETE local halves: an in-flight count
+ * can lag the device's own upload, and trimming on it would create the
+ * very orphans this check repairs. */
+function poolNeedsWork(left: number | undefined, relay: Relay): boolean {
+  const acct = relay.account
+  if (!acct || typeof left !== 'number') return false
+  return left < PREKEY_LOW_WATER || left > acct.prekeys.length
 }
 
 async function handleItems(relay: Relay, id: Identity, items: FetchItem[]) {
@@ -2369,7 +2376,7 @@ export async function syncRelay(relay: Relay) {
       const id = await identity()
       const res = await control<{ items: FetchItem[]; prekeys_left?: number }>(id, relay.info, relay.url, Op.fetch, { max: 50 })
       await handleItems(relay, id, res.items)
-      if (poolLow(res.prekeys_left)) await replenish(relay, id, (res.prekeys_left ?? 0) < 1)
+      if (poolNeedsWork(res.prekeys_left, relay)) await replenish(relay, id, true)
       await replenish(relay, id)
       void reconcilePrekeys(relay, id)
     })
@@ -2503,7 +2510,7 @@ function connectStream(relay: Relay) {
       relay.syncError = undefined
       relay.lastSync = now()
       await handleItems(relay, id, out.body.items)
-      if (poolLow(out.body.prekeys_left)) void replenish(relay, id, (out.body.prekeys_left ?? 0) < 1).catch(() => {})
+      if (poolNeedsWork(out.body.prekeys_left, relay)) void replenish(relay, id, true).catch(() => {})
       else void replenish(relay, id)
     }).catch(() => ws.close())
   ws.onclose = () => {
