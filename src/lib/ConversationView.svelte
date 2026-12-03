@@ -8,6 +8,7 @@
   import ContextMenu from './ContextMenu.svelte'
   import { calls, startCall } from './calls.svelte'
   import AttachmentView from './AttachmentView.svelte'
+  import Gallery from './Gallery.svelte'
   import { renderMarkdown, onMarkdownClick } from './markdown'
   import { dayLabel, formatTime } from './time'
 
@@ -138,6 +139,7 @@
     <button class="icon-btn" onclick={() => call(false)} disabled={!!calls.current} aria-label="Voice call" title="Voice call">
       <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6.6 3.5l2.6 3.3-1.6 2.1a12 12 0 006.5 6.5l2.1-1.6 3.3 2.6-1.5 3.1C10.6 19.7 4.3 13.4 3.5 6.1z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /></svg>
     </button>
+    <Gallery {conv} />
     <button class="icon-btn" onclick={() => call(true)} disabled={!!calls.current} aria-label="Video call" title="Video call">
       <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><rect x="3" y="6.5" width="12.5" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.6" /><path d="M16.5 10.5l4.5-3v9l-4.5-3z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /></svg>
     </button>
