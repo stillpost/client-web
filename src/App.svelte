@@ -27,7 +27,8 @@
       // run, when there is nothing "new" relative to anything.
       try {
         const seen = localStorage.getItem('sp-whatsnew')
-        if (seen && seen !== APP_VERSION) showWhatsNew = true
+        if ((seen && seen !== APP_VERSION) || location.hash === '#whatsnew') showWhatsNew = true
+        if (location.hash === '#whatsnew') history.replaceState(null, '', location.pathname)
       } catch {
         /* storage unavailable: skip the nicety */
       }
