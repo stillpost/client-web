@@ -2,6 +2,26 @@
   "version": "0.2.4",
   "entries": [
     {
+      "version": "0.2.5",
+      "date": "2026-12-03",
+      "title": "Groups of improvements: blocking, deletion, backups, and a Settings that acts like one",
+      "items": [
+        "Block an account: their letters and calls are dropped on arrival, silently and deniably. Manage blocks in Settings > Blocked.",
+        "Delete your account on a relay from the Danger zone - the address, queued letters, and attachment storage are erased, and the address becomes free.",
+        "Encrypted backup: export the whole account under a passphrase, restore it on any device.",
+        "Settings rebuilt: a category list beside a pane, a gear button in the header, full-screen on phones.",
+        "Select multiple letters, then copy, delete for me, or withdraw them all at once. Long-press opens the menu on touch instead of selecting text.",
+        "Photo compression: shrink photos before sending, 3-10x smaller, with a per-photo override in the composer.",
+        "Media gallery: every attachment a conversation has carried, in one grid.",
+        "Note-to-self works across all your devices, verified by default, with instant read ticks.",
+        "Delete for me and withdraw for everyone, including attachments.",
+        "Reactions in one tidy strip; safety-code comparison by QR.",
+        "The relay now reports your remaining one-time prekeys, so pools refill themselves and can no longer silently starve a device.",
+        "Relay: account deletion (op 21) and per-device rate limits.",
+        "A quieter, warmer look: the Catppuccin palette across light and dark."
+      ]
+    },
+    {
       "version": "0.2.4",
       "date": "2026-12-03",
       "items": [
