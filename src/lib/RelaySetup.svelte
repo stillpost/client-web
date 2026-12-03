@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from './i18n'
   import { createAccount, checkHandle, handleProblem, inspectRelay, trustRelay, relayById, addressOf } from './app.svelte'
   import { untrack } from 'svelte'
   import type { RelayInfo } from './types'
@@ -142,7 +143,7 @@
       </div>
       {#if directory}
         <div class="dir">
-          <p class="label">Or start on a public relay</p>
+          <p class="label">{t('relay.directory.label', 'Or start on a public relay')}</p>
           {#each directory as r (r.host)}
             <button class="dir-row" onclick={() => pick(r)} disabled={busy}>
               <span class="dir-name">{r.name}</span>
@@ -150,7 +151,7 @@
               {#if r.note}<span class="dir-note">{r.note}</span>{/if}
             </button>
           {/each}
-          <p class="muted small">These are run by others. Whichever you pick, its fingerprint is shown before you trust it.</p>
+          <p class="muted small">{t('relay.directory.note', 'These are run by others. Whichever you pick, its fingerprint is shown before you trust it.')}</p>
         </div>
       {/if}
     </form>
