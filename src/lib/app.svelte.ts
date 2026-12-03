@@ -1006,7 +1006,7 @@ async function applyPack(relay: Relay, senderAccountId: string, msg: Opened) {
   if (conv && !conv.messages.some((m) => m.id === msg.message_id)) {
     conv.messages.push({
       id: msg.message_id,
-      from: 'them',
+      from: senderAccountId === myAccount() ? 'me' : 'them',
       sender: senderAccountId,
       text: '',
       at: msg.created_at,
@@ -1239,9 +1239,12 @@ async function deliver(relay: Relay, contact: Contact, m: Message) {
     }
     void ingestProfile(relay, contact, b.profile)
     // The sender's own device already holds the letter; sealing to it would
-    // only burn a prekey and queue a duplicate.
+    // only burn a prekey and queue a duplicate. A note-to-self on a single
+    // device therefore has nobody left to seal to — that is success, not
+    // failure: the letter lives here, and the mirror below syncs it out.
+    const selfSend = b.account_id === id.account_id
     const ready = b.devices.filter((d) => d.prekey_spki && d.device_id !== id.device_id)
-    if (ready.length === 0) throw new RelayError('PREKEYS_EXHAUSTED', 'The recipient has no fresh keys right now. Nothing was sent; try again after they come online.')
+    if (ready.length === 0 && !(selfSend && b.devices.some((d) => d.device_id === id.device_id))) throw new RelayError('PREKEYS_EXHAUSTED', 'The recipient has no fresh keys right now. Nothing was sent; try again after they come online.')
     if (m.attachment) await uploadFor(id, relay, m.attachment)
     // One letter, one ID: every per-device seal reuses it, so all copies —
     // direct and mirrored — dedupe against each other.
@@ -1271,9 +1274,11 @@ async function deliver(relay: Relay, contact: Contact, m: Message) {
       })
       envelopes.push(sealed.envelope)
     }
-    const res = await control<{ results: { status_name: string }[] }>(id, relay.info, relay.url, Op.send, { envelopes })
+    const res = envelopes.length
+      ? await control<{ results: { status_name: string }[] }>(id, relay.info, relay.url, Op.send, { envelopes })
+      : { results: [] }
     const failed = res.results.filter((r) => r.status_name !== 'OK')
-    if (failed.length === res.results.length) throw new RelayError(failed[0].status_name, `The relay refused the letter (${failed[0].status_name}).`)
+    if (res.results.length && failed.length === res.results.length) throw new RelayError(failed[0].status_name, `The relay refused the letter (${failed[0].status_name}).`)
     m.state = 'sent'
     m.detail = undefined
     m.nextTry = undefined
@@ -1695,7 +1700,7 @@ async function receiveGroupText(relay: Relay, item: FetchItem): Promise<boolean>
   }
   const conv = app.vault.conversations[groupConvId(g.id)]
   if (conv && !conv.messages.some((m) => m.id === out.message_id)) {
-    conv.messages.push({ id: out.message_id, from: 'them', sender: out.sender_account_id, text: out.text ?? '', at: out.created_at, state: 'received', attachment: remoteAttachment(out.attachment) })
+    conv.messages.push({ id: out.message_id, from: out.sender_account_id === myAccount() ? 'me' : 'them', sender: out.sender_account_id, text: out.text ?? '', at: out.created_at, state: out.sender_account_id === myAccount() ? 'sent' : 'received', attachment: remoteAttachment(out.attachment) })
     autoFetch(conv.id, out.message_id)
     conv.messages.sort((a, b) => a.at - b.at)
     conv.updatedAt = Math.max(conv.updatedAt, out.created_at)
@@ -2006,7 +2011,7 @@ async function handleItems(relay: Relay, id: Identity, items: FetchItem[]) {
         conv.messages.sort((a, b) => a.at - b.at)
         autoFetch(conv.id, msg.message_id)
         conv.updatedAt = Math.max(conv.updatedAt, msg.created_at)
-        if (app.selectedConversation !== conv.id || document.hidden) conv.unread++
+        if (stored.from === 'them' && (app.selectedConversation !== conv.id || document.hidden)) conv.unread++
         mirrorMessage(relay, contact.accountId, stored, { root: item.sender_root_spki, username: item.sender_username })
       }
       acks.push(msg.message_id)
@@ -2268,9 +2273,16 @@ async function receiveCallSignal(relay: Relay, item: FetchItem) {
 
 /** Builds the stored message for a received 1:1 letter (§12, §14). */
 async function incomingMessage(_relay: Relay, msg: Opened): Promise<Message> {
-  if (msg.content_type === 1) return { id: msg.message_id, from: 'them', text: msg.text ?? '', at: msg.created_at, state: 'received', replyTo: msg.reply_to ?? undefined }
+  // A letter sealed by this account arrives on every device of the account.
+  // On the sender's other devices it is an outgoing letter, not mail: note-
+  // to-self relies on this, and so does the device mirror deduping against
+  // the sealed copy by shared message id.
+  const mine = msg.sender_account_id === myAccount()
+  const from = mine ? 'me' as const : 'them' as const
+  const state = mine ? 'sent' as const : 'received' as const
+  if (msg.content_type === 1) return { id: msg.message_id, from, text: msg.text ?? '', at: msg.created_at, state, replyTo: msg.reply_to ?? undefined }
   if (msg.content_type === 2 && msg.attachment) {
-    return { id: msg.message_id, from: 'them', text: msg.text ?? '', at: msg.created_at, state: 'received', attachment: remoteAttachment(msg.attachment), replyTo: msg.reply_to ?? undefined }
+    return { id: msg.message_id, from, text: msg.text ?? '', at: msg.created_at, state, attachment: remoteAttachment(msg.attachment), replyTo: msg.reply_to ?? undefined }
   }
   // Unknown content types are shown as such, never guessed at (§30.3).
   return {
