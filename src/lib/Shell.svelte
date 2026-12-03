@@ -1131,6 +1131,11 @@
     align-content: start;
     min-width: 0;
   }
+  .set-nav .identity {
+    /* The ✕ is absolute at this block's top-right; reserve its width so
+       the title never runs underneath it. */
+    padding-right: 2.6rem;
+  }
   .set-nav .identity > div {
     min-width: 0;
   }
