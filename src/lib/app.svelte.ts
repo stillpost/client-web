@@ -37,6 +37,9 @@ export async function boot() {
     app.vault.orphanChains ??= []
     app.vault.heldTexts ??= []
     app.vault.packs ??= []
+    // A self contact is its own root of trust: verified by definition, on
+    // every device, however the contact came to exist.
+    for (const c of Object.values(app.vault.contacts)) if (c.self) c.verifiedAt ??= now()
   } catch (e) {
     app.loadError = `Local data couldn't be decrypted on this device (${String(e)}).`
   }
@@ -1325,6 +1328,11 @@ async function deliver(relay: Relay, contact: Contact, m: Message) {
     mirrorMessage(relay, contact.accountId, m, { root: contact.rootSpki, username })
   } catch (e) {
     scheduleRetry(m, e)
+    // A prekey shortage is also a mirror: our own directory entry may be
+    // the stale one. Check it now instead of waiting for the next tick.
+    if (e instanceof RelayError && e.status === 'PREKEYS_EXHAUSTED') {
+      try { void reconcilePrekeys(relay, await identity(), true) } catch { /* next sync retries */ }
+    }
   }
   await persist()
 }
@@ -1995,6 +2003,8 @@ async function handleItems(relay: Relay, id: Identity, items: FetchItem[]) {
         // device. Your own writing, never a contact's (§12.4).
         const selfContact = app.vault.contacts[myAccount()] ?? upsertContact(relay, myAccount(), app.vault.identity!.root_spki, relay.account!.username)
         selfContact.self = true
+        // You hold your own keys: there is nothing to verify.
+        selfContact.verifiedAt ??= now()
         const conv = conversationFor(relay.id, myAccount())
         if (!conv.messages.some((m) => m.id === msg.message_id)) {
           const stored: Message = {
@@ -2563,8 +2573,8 @@ async function replenish(relay: Relay, id: Identity, force = false) {
   await control(id, relay.info, relay.url, Op.prekeyUpload, { records })
 }
 
-// Last self-lookup per relay, so the reconcile below runs at most every
-// five minutes rather than on every sync tick.
+// Last self-lookup per relay, so the reconcile below runs at most once a
+// minute rather than on every sync tick.
 const prekeyChecked = new Map<string, number>()
 
 /** Compares the relay's directory view of THIS device against the local
@@ -2572,10 +2582,10 @@ const prekeyChecked = new Map<string, number>()
  * them outright (store churn, restores); a device that trusts its local
  * count never re-uploads, its directory entry stays prekey-less, and
  * nothing can be sealed to it ever again. The lookup is the truth. */
-async function reconcilePrekeys(relay: Relay, id: Identity) {
+async function reconcilePrekeys(relay: Relay, id: Identity, urgent = false) {
   const acct = relay.account!
   const last = prekeyChecked.get(relay.id) ?? 0
-  if (now() - last < 300) return
+  if (!urgent && now() - last < 60) return
   prekeyChecked.set(relay.id, now())
   try {
     const b = await lookup(relay, `${acct.username}@${relay.host}`)
