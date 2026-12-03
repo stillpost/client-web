@@ -2334,6 +2334,7 @@ export async function syncRelay(relay: Relay) {
       const { items } = await control<{ items: FetchItem[] }>(id, relay.info, relay.url, Op.fetch, { max: 50 })
       await handleItems(relay, id, items)
       await replenish(relay, id)
+      void reconcilePrekeys(relay, id)
     })
     relay.lastSync = now()
     relay.syncError = undefined
@@ -2537,15 +2538,38 @@ async function rejectedId(envelopeHex: string): Promise<string | null> {
   return core<string>('envelope_id', { envelope: envelopeHex })
 }
 
-async function replenish(relay: Relay, id: Identity) {
+async function replenish(relay: Relay, id: Identity, force = false) {
   const acct = relay.account!
   acct.prekeys = acct.prekeys.filter((p) => p.expires_at > now())
-  if (acct.prekeys.length >= PREKEY_LOW_WATER) return
+  if (!force && acct.prekeys.length >= PREKEY_LOW_WATER) return
   const { keep, records } = await makePrekeys(id, PREKEY_TARGET - acct.prekeys.length)
   // Save private halves before publishing public ones.
   acct.prekeys.push(...keep)
   await persist()
   await control(id, relay.info, relay.url, Op.prekeyUpload, { records })
+}
+
+// Last self-lookup per relay, so the reconcile below runs at most every
+// five minutes rather than on every sync tick.
+const prekeyChecked = new Map<string, number>()
+
+/** Compares the relay's directory view of THIS device against the local
+ * prekey count. The relay expires prekeys on its own clock and may drop
+ * them outright (store churn, restores); a device that trusts its local
+ * count never re-uploads, its directory entry stays prekey-less, and
+ * nothing can be sealed to it ever again. The lookup is the truth. */
+async function reconcilePrekeys(relay: Relay, id: Identity) {
+  const acct = relay.account!
+  const last = prekeyChecked.get(relay.id) ?? 0
+  if (now() - last < 300) return
+  prekeyChecked.set(relay.id, now())
+  try {
+    const b = await lookup(relay, `${acct.username}@${relay.host}`)
+    const mine = b.devices.find((d) => d.device_id === id.device_id)
+    if (mine && !mine.prekey_spki) void replenish(relay, id, true).catch(() => {})
+  } catch {
+    /* the next sync tries again */
+  }
 }
 
 // ---------------------------------------------------------------------------
