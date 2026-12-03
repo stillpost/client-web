@@ -116,7 +116,8 @@ export async function removeRelay(id: string) {
   await persist()
 }
 
-async function identity(): Promise<Identity> {
+/** The account's identity, or throws — for modules that need it rarely. */
+export async function identity(): Promise<Identity> {
   if (!app.vault.identity) {
     app.vault.identity = await core<Identity>('new_identity')
     await persist()
@@ -952,6 +953,185 @@ export async function forwardMessage(fromConvId: string, messageId: string, toCo
   }
 }
 
+const REACTION_PICKS = ['👍', '❤️', '😂', '😮', '😢']
+export const reactionPicks = REACTION_PICKS
+
+/** Shares a sticker/emoji pack with a 1:1 peer as one content-type-11
+ * letter, and records the share in the conversation. The pack's images
+ * must already sit on the conversation's relay (uploadPack does that). */
+export async function sharePackTo(convId: string, packId: string) {
+  const conv = app.vault.conversations[convId]
+  const pack = app.vault.packs.find((p) => p.id === packId)
+  const relay = relayById(conv?.relayId ?? null)
+  const contact = conv && app.vault.contacts[conv.contactId]
+  if (!conv || !pack || !relay?.account || !contact || conv.groupId) return
+  const { encodePackBody, uploadPack } = await import('./packs.svelte')
+  try {
+    await uploadPack(await identity(), relay, pack)
+  } catch {
+    /* sharing still tries: items already up may suffice */
+  }
+  const body = await encodePackBody(pack)
+  await revisionTo(relay, contact, CT_PACK, body, MESSAGE_TTL, true)
+  conv.messages.push({
+    id: `local-${crypto.randomUUID()}`,
+    from: 'me',
+    sender: myAccount(),
+    text: '',
+    at: now(),
+    state: 'sent',
+    packShare: { name: pack.name, count: pack.items.length },
+  })
+  conv.updatedAt = now()
+  await persist()
+}
+
+/** Applies a received pack: imports it and records the share. */
+async function applyPack(relay: Relay, senderAccountId: string, msg: Opened) {
+  const { decodePackBody, importPack } = await import('./packs.svelte')
+  const decoded = msg.body ? await decodePackBody(msg.body) : null
+  if (!decoded) return
+  const pack = importPack(decoded)
+  const contact = app.vault.contacts[senderAccountId]
+  const conv = contact ? conversationFor(relay.id, contact.accountId) : null
+  if (conv && !conv.messages.some((m) => m.id === msg.message_id)) {
+    conv.messages.push({
+      id: msg.message_id,
+      from: 'them',
+      sender: senderAccountId,
+      text: '',
+      at: msg.created_at,
+      state: 'sent',
+      packShare: { name: pack.name, count: pack.items.length },
+    })
+    conv.messages.sort((a, b) => a.at - b.at)
+    conv.updatedAt = Math.max(conv.updatedAt, msg.created_at)
+  }
+  await persist()
+}
+
+/** Sends a sticker from a pack: an ordinary attachment letter whose
+ * manifest carries `sticker: true`, so old clients show a plain image. */
+export async function sendSticker(convId: string, packId: string, itemName: string) {
+  const conv = app.vault.conversations[convId]
+  const pack = app.vault.packs.find((p) => p.id === packId)
+  const item = pack?.items.find((i) => i.name === itemName)
+  if (!conv || !item) return
+  const id = await identity()
+  const { itemBytes } = await import('./packs.svelte')
+  // Make sure the ciphertext sits on every relay this conversation uses.
+  const targetRelays = conv.groupId
+    ? Object.values(app.vault.groups[conv.groupId]?.state.members ?? {}).map((mem) => mem.server_id).filter((sid, i, a) => a.indexOf(sid) === i)
+    : [conv.relayId]
+  for (const sid of targetRelays) {
+    const relay = app.vault.relays.find((r) => r.id === sid && r.account)
+    if (!relay || item.locations.some((l) => l.server_id === sid)) continue
+    try {
+      const blob = await itemBytes(id, app.vault.relays.filter((r) => r.account), item)
+      const a: AttachmentRef = { manifest: item.manifest, locations: item.locations, kind: 'image', status: 'ready' }
+      const { upload } = await import('./attachments')
+      await upload(id, relay, a, () => {}, 365 * 86400)
+      item.locations = a.locations
+    } catch {
+      /* the send below reports what actually failed */
+    }
+  }
+  const m: Message = {
+    id: `local-${crypto.randomUUID()}`,
+    from: 'me',
+    sender: myAccount(),
+    text: '',
+    at: now(),
+    state: 'sending',
+    attachment: { manifest: item.manifest, locations: [...item.locations], kind: 'image', status: 'ready' },
+  }
+  conv.messages.push(m)
+  conv.updatedAt = m.at
+  await persist()
+  if (conv.groupId) await sendGroup(convId, '', m)
+  else {
+    const relay = relayById(conv.relayId)
+    const contact = app.vault.contacts[conv.contactId]
+    if (relay && contact) await deliver(relay, contact, m)
+  }
+}
+
+/** Toggles this account's reaction on a letter and tells everyone the
+ * letter reached. Anyone may react; a removal only removes one's own. */
+export async function toggleReaction(convId: string, messageId: string, emoji: string) {
+  const conv = app.vault.conversations[convId]
+  const relay = relayById(conv?.relayId ?? null)
+  const contact = conv && app.vault.contacts[conv.contactId]
+  const target = conv?.messages.find((m) => m.id === messageId)
+  if (!conv || !relay?.account || !contact || !target || target.retracted) return
+  const me = myAccount()
+  const had = target.reactions?.[emoji]?.includes(me) ?? false
+  const op = had ? 2 : 1
+  applyReactionLocal(target, emoji, me, op)
+  await persist()
+  // Deterministic CBOR: {0: bstr(16) id, 1: text emoji, 2: uint op}.
+  const idBytes = fromHex(messageId)
+  const eBytes = new TextEncoder().encode(emoji)
+  const raw = new Uint8Array(4 + idBytes.length + 1 + 1 + eBytes.length + 2)
+  let o = 0
+  raw[o++] = 0xa2; raw[o++] = 0x00; raw[o++] = 0x58; raw[o++] = idBytes.length
+  raw.set(idBytes, o); o += idBytes.length
+  raw[o++] = 0x01
+  raw[o++] = 0x60 | eBytes.length
+  raw.set(eBytes, o); o += eBytes.length
+  raw[o++] = 0x02
+  raw[o++] = op
+  try {
+    await revisionTo(relay, contact, CT_REACTION, toHex(raw), MESSAGE_TTL, true)
+  } catch {
+    // Advisory: the reaction lives on this device; the next toggle re-syncs.
+  }
+}
+
+function applyReactionLocal(target: Message, emoji: string, accountId: string, op: number) {
+  target.reactions ??= {}
+  const list = target.reactions[emoji] ?? []
+  const without = list.filter((a) => a !== accountId)
+  target.reactions[emoji] = op === 1 ? [...without, accountId] : without
+  if (target.reactions[emoji].length === 0) delete target.reactions[emoji]
+}
+
+/** Applies a peer's reaction. The removal path is self-authorising: it
+ * only ever removes entries that name the sender. */
+function applyReaction(senderAccountId: string, msg: Opened) {
+  if (!msg.body || msg.body.length < 8) return
+  try {
+    const raw = fromHex(msg.body)
+    if (raw[0] !== 0xa2 || raw[1] !== 0x00) return
+    if (raw[2] !== 0x58) return
+    const n = raw[3]
+    if (4 + n > raw.length) return
+    const targetId = toHex(raw.slice(4, 4 + n))
+    let o = 4 + n
+    if (raw[o] !== 0x01) return // key 1: emoji
+    o++
+    const emoji = readText(raw, o)
+    if (!emoji) return
+    const info = raw[o] & 0x1f
+    const hLen = info < 24 ? 1 : info === 24 ? 2 : info === 25 ? 3 : 5
+    const cLen = info < 24 ? info : raw[o + 1]
+    o += hLen + cLen
+    if (raw[o] !== 0x02) return // key 2: op
+    const op = raw[o + 1]
+    if (op !== 1 && op !== 2) return
+    let target: Message | undefined
+    for (const conv of Object.values(app.vault.conversations)) {
+      const t = conv.messages.find((m) => m.id === targetId)
+      if (t) { target = t; break }
+    }
+    if (!target || target.retracted) return
+    applyReactionLocal(target, emoji, senderAccountId, op)
+    void persist()
+  } catch {
+    // Malformed reactions are ignored.
+  }
+}
+
 const lastTypingSent = new Map<string, number>()
 
 /** Called from the composer as the user types. Rate-limited: one notice
@@ -1111,12 +1291,17 @@ const CT_READ = 7
 const CT_EDIT = 8
 /** Retract: {0: message id}. Author only. */
 const CT_RETRACT = 9
+/** Reaction: {0: message id, 1: emoji, 2: op (1 add, 2 remove)}. */
+const CT_REACTION = 10
+/** Pack share: {0: name, 1: items}. Adds a whole sticker/emoji collection. */
+const CT_PACK = 11
 const ROTATE_AFTER_MESSAGES = 1000
 const ROTATE_AFTER_SEC = 7 * 86400
 const HELD_TTL_SEC = 7 * 86400
 
 export const groupConvId = (groupId: string) => `group:${groupId}`
 const myAccount = () => app.vault.identity?.account_id ?? ''
+export { myAccount }
 
 export function isAdmin(g: Group, account = myAccount()): boolean {
   return g.state.members.some((m) => m.account_id === account && m.role === 1)
@@ -1782,6 +1967,16 @@ async function handleItems(relay: Relay, id: Identity, items: FetchItem[]) {
       }
       if (msg.content_type === CT_EDIT || msg.content_type === CT_RETRACT) {
         applyRevision(relay, msg.sender_account_id, msg)
+        acks.push(msg.message_id)
+        continue
+      }
+      if (msg.content_type === CT_REACTION) {
+        applyReaction(msg.sender_account_id, msg)
+        acks.push(msg.message_id)
+        continue
+      }
+      if (msg.content_type === CT_PACK) {
+        await applyPack(relay, msg.sender_account_id, msg)
         acks.push(msg.message_id)
         continue
       }

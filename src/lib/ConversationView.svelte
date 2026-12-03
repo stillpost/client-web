@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte'
-  import { app, relayById, contactName, strangerName, profileOf, lookalikeOf, send, retry, markRead, markVerified, unverify, safetyCode, setNickname, sendFile, isTyping, sendTyping, sendEdit, sendRetract, forwardMessage } from './app.svelte'
+  import { app, relayById, contactName, strangerName, profileOf, lookalikeOf, send, retry, markRead, markVerified, unverify, safetyCode, setNickname, sendFile, isTyping, sendTyping, sendEdit, sendRetract, forwardMessage, toggleReaction, reactionPicks, myAccount } from './app.svelte'
   import type { Conversation, Message } from './types'
   import Postmark from './Postmark.svelte'
   import Avatar from './Avatar.svelte'
@@ -229,6 +229,13 @@
                     {/if}
                   </div>
                 {/if}
+                {#if m.reactions && Object.keys(m.reactions).length > 0 && !m.retracted}
+                  <div class="reacts">
+                    {#each Object.entries(m.reactions) as [emoji, who] (emoji)}
+                      <button class="react" class:mine={who.includes(myAccount())} onclick={() => void toggleReaction(conv.id, m.id, emoji)} title={who.length > 1 ? `${who.length} reacted` : 'You reacted'}>{emoji}{#if who.length > 1}<span class="tabular">{who.length}</span>{/if}</button>
+                    {/each}
+                  </div>
+                {/if}
                 {#if m.state === 'waiting'}
                   <div class="detail">
                     {m.detail ? `${m.detail} ` : ''}Stillpost will keep trying{m.nextTry ? `, next ${formatTime(m.nextTry)}` : ''}.
@@ -257,6 +264,10 @@
     x={m.x}
     y={m.y}
     items={[
+      ...(!target?.retracted ? reactionPicks.map((emoji: string) => ({
+        label: `${emoji}${target?.reactions?.[emoji]?.length ? ` ${target.reactions[emoji].length}` : ''}${target?.reactions?.[emoji]?.includes(myAccount()) ? ' ✓' : ''}`,
+        run: () => { if (target) void toggleReaction(conv.id, target.id, emoji) },
+      })) : []),
       { label: 'Reply', run: () => { if (target) reply = target } },
       { label: 'Copy text', run: () => void navigator.clipboard.writeText(target?.text ?? '') },
       { label: 'Forward', run: () => { if (target && !target.retracted) { forwarding = target; fwdDialog?.showModal() } } },
@@ -802,6 +813,27 @@
   }
   .queued {
     font-weight: 600;
+  }
+  .reacts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    margin: 0.15rem 0 0.1rem;
+  }
+  .react {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.2rem;
+    padding: 0.1rem 0.45rem;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    font-size: 0.85rem;
+    cursor: pointer;
+  }
+  .react.mine {
+    border-color: var(--accent);
+    background: var(--accent-soft, color-mix(in oklab, var(--accent) 12%, var(--bg)));
   }
   .detail {
     max-width: 24rem;

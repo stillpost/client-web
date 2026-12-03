@@ -26,23 +26,51 @@ const SHELL = 'stillpost-shell-v1'
 
 // Web-push wake-ups (§15.7): pushes carry no content, so there is nothing
 // to decrypt here and nothing to leak. An open page syncs at once; with no
-// page open, a quiet notification says mail is waiting.
+// page open, the worker says what it can know. It can learn one thing
+// without the relay's help: whether a newer release is out there — the
+// changelog lives on the static host, so checking it reveals nothing to
+// the relay and nothing about this subscription to anyone else.
 self.addEventListener('push', (event) => {
   event.waitUntil(
     (async () => {
       const pages = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
       for (const c of pages) c.postMessage({ type: 'stillpost-push' })
       if (pages.some((c) => c.visibilityState === 'visible')) return
-      await self.registration.showNotification('Stillpost', {
-        body: 'New mail is waiting. Open Stillpost to read it.',
-        tag: 'stillpost-mail',
-        icon: '/icons/icon-192.png',
-        badge: '/icons/icon-192.png',
-        data: { url: '/' },
-      })
+      const newer = await newerRelease()
+      if (newer) {
+        await self.registration.showNotification('Stillpost', {
+          body: 'A new version of Stillpost is out. Tap to see what changed.',
+          tag: 'stillpost-update',
+          icon: '/icons/icon-192.png',
+          badge: '/icons/icon-192.png',
+          data: { url: '/#whatsnew' },
+        })
+      } else {
+        await self.registration.showNotification('Stillpost', {
+          body: 'Something is waiting on Stillpost.',
+          tag: 'stillpost-mail',
+          icon: '/icons/icon-192.png',
+          badge: '/icons/icon-192.png',
+          data: { url: '/' },
+        })
+      }
     })(),
   )
 })
+
+/** True when the freshest changelog names a version other than the one
+ * this worker was built with. Offline or unreachable, the answer is no. */
+async function newerRelease() {
+  try {
+    const res = await fetch(`/changelog.json?t=${Date.now()}`, { cache: 'no-store' })
+    if (!res.ok) return false
+    const data = await res.json()
+    const version = data.version ?? ''
+    return version !== '' && version !== '__APP_VERSION__'
+  } catch {
+    return false
+  }
+}
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
@@ -52,7 +80,7 @@ self.addEventListener('notificationclick', (event) => {
       const visible = pages.find((c) => c.visibilityState === 'visible')
       if (visible) return visible.focus()
       if (pages.length) return pages[0].focus()
-      return self.clients.openWindow('/')
+      return self.clients.openWindow(event.notification.data?.url ?? '/')
     })(),
   )
 })

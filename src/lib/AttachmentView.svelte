@@ -68,7 +68,19 @@
   </span>
 {/snippet}
 
-{#if a.kind === 'image'}
+{#if a.kind === 'image' && m.sticker}
+  <!-- Stickers render bare: no chrome, no size pill, a fixed display size. -->
+  <button class="sticker" onclick={() => (url ? box?.showModal() : get())} aria-label={url ? `Open ${m.name}` : `Fetch sticker`}>
+    {#if url}
+      <img src={url} alt={m.name} />
+    {:else if thumb}
+      <img src={thumb} alt="" class="blur" />
+    {:else}
+      <span class="veil"><span class="pill">↓</span></span>
+    {/if}
+    {#if busy}<span class="veil">{@render ring()}</span>{/if}
+  </button>
+{:else if a.kind === 'image'}
   <button class="media" style:aspect-ratio={ratio} onclick={() => (url ? box?.showModal() : get())} aria-label={url ? `Open ${m.name}` : `Fetch ${m.name}, ${formatSize(m.size)}`}>
     {#if url}
       <img src={url} alt={m.name} />
@@ -153,6 +165,20 @@
 </dialog>
 
 <style>
+  .sticker {
+    display: block;
+    width: 128px;
+    max-width: 40vw;
+    padding: 0;
+    border: none;
+    background: none;
+    cursor: zoom-in;
+  }
+  .sticker img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
   .media {
     position: relative;
     display: block;
