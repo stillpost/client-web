@@ -56,6 +56,7 @@ export const Op = {
   pairingWrite: 18,
   deviceAdd: 19,
   pairingRespond: 20,
+  accountDelete: 21,
 } as const
 
 const HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'))

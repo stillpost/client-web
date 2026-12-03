@@ -114,6 +114,20 @@ export async function trustRelay(r: { url: string; info: RelayInfo; host: string
   await persist()
 }
 
+/** Deletes the account on this relay and then the relay locally. The
+ * relay erases the directory entry, devices, prekeys, queued letters,
+ * push endpoints, profile, pairing beacons, and owned attachment
+ * transfers; the username becomes free. Letters already delivered to
+ * other devices stay there - deletion reaches no further than the
+ * relay's copy. */
+export async function deleteAccount(id: string) {
+  const relay = relayById(id)
+  if (!relay?.account) return
+  const me = await identity()
+  await control(me, relay.info, relay.url, Op.accountDelete, {})
+  await removeRelay(id)
+}
+
 export async function removeRelay(id: string) {
   disconnectStream(id)
   app.vault.relays = app.vault.relays.filter((r) => r.id !== id)

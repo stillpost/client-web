@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { app, relayById, addressOf, contactName, strangerName, profileOf, memberName, startConversation, createGroup, markRead, eraseEverything, removeRelay, pushState, pushEnable, pushDisable, deleteConversation, identity, type PushState } from './app.svelte'
+  import { app, relayById, addressOf, contactName, strangerName, profileOf, memberName, startConversation, createGroup, markRead, eraseEverything, removeRelay, deleteAccount, pushState, pushEnable, pushDisable, deleteConversation, identity, type PushState } from './app.svelte'
   import { exportBackup, importBackup } from './backup'
   import { saveVault } from './vault'
   import { createPack, uploadPack, deletePack } from './packs.svelte'
@@ -204,7 +204,21 @@
   // Settings: a category list beside a pane (Element-style). Null means
   // "show the list" on narrow screens; the pane falls back to Profile.
   let setCat = $state<string | null>(null)
+  let confirmDelAcct = $state(false)
+  let delBusy = $state(false)
   const cat = $derived(setCat ?? 'profile')
+  async function doDeleteAccount() {
+    if (!relay) return
+    delBusy = true
+    try {
+      await deleteAccount(relay.id)
+      confirmDelAcct = false
+      relayDialog?.close()
+    } finally {
+      delBusy = false
+    }
+  }
+
   function openRelayDetails() {
     void refreshPush()
     setCat = null
@@ -601,6 +615,21 @@
             {#if relay.syncError}<p class="error">{relay.syncError}</p>{/if}
           {:else if cat === 'danger'}
             <h3 class="set-title danger-title">Danger zone</h3>
+            {#if confirmDelAcct}
+              <div class="row">
+                <button class="btn danger" disabled={delBusy} onclick={doDeleteAccount}>{delBusy ? 'Deleting…' : 'Delete the account for real'}</button>
+                <button class="btn quiet" onclick={() => (confirmDelAcct = false)}>Cancel</button>
+              </div>
+              <p class="muted small">
+                This erases the account on {relay.host}: the address, its directory entry, every queued letter, and the
+                attachment storage. The address becomes free for anyone to register. Letters already delivered to your
+                other devices stay there. This cannot be undone.
+              </p>
+            {:else}
+              <div class="row">
+                <button class="btn danger" onclick={() => (confirmDelAcct = true)}>Delete account on this relay…</button>
+              </div>
+            {/if}
             <div class="row">
               {#if !confirmErase}
                 <button class="btn danger" onclick={() => (confirmErase = true)}>Remove relay…</button>
