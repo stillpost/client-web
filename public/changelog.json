@@ -1,6 +1,20 @@
 {
-  "version": "0.2.5",
+  "version": "0.2.6",
   "entries": [
+    {
+      "version": "0.2.6",
+      "date": "2026-02-15",
+      "title": "Ready for company",
+      "items": [
+        "Pin and archive conversations; any incoming letter unarchives.",
+        "Every file can be compressed before sending - gzip, deflate, deflate-raw, or Auto, which keeps the smallest. A 180 KB document went out as 585 bytes.",
+        "Long conversations open fast: the newest letters render first, older history loads on demand without losing your place.",
+        "New users can start on a public relay from the directory in onboarding.",
+        "Calls: End Call ends on the first press; the camera flip works where it was refused and shakes honestly where it cannot; the noise-reduction icon no longer twins the device picker; the screen stays awake through a call; the video button answers at once.",
+        "The file row fetches and saves with one clear icon.",
+        "Licensing stated honestly: client and protocol Apache-2.0, relay AGPL-3.0-only."
+      ]
+    },
     {
       "version": "0.2.5",
       "date": "2026-12-03",
@@ -27,7 +41,7 @@
       "items": [
         "Stickers and custom emoji: build a pack from images in Settings, share it in any conversation, and send stickers that render bare like they should.",
         "Type :shortcode: in a letter and your installed emoji packs render it inline.",
-        "Pairing in both directions: a new device can now show the code, and the device holding the account scans or pastes it \u2014 no more typing forty characters on a laptop.",
+        "Pairing in both directions: a new device can now show the code, and the device holding the account scans or pastes it — no more typing forty characters on a laptop.",
         "Reactions: long-press or right-click any letter to react; everyone sees the chip.",
         "Pack uploads keep a full year on the relay, capped by the operator."
       ]
@@ -38,7 +52,7 @@
       "items": [
         "Edit a sent letter: fix a typo, everyone sees the new text.",
         "Withdraw a sent letter: it disappears everywhere it was delivered.",
-        "Forward a letter \u2014 text or attachment \u2014 to any conversation.",
+        "Forward a letter — text or attachment — to any conversation.",
         "Search your letters from the sidebar."
       ]
     },
@@ -47,7 +61,7 @@
       "date": "2026-12-03",
       "items": [
         "Read receipts: your letters show a second tick once the other side has read them.",
-        "Typing notices: see 'typing\u2026' in the header while the other side writes.",
+        "Typing notices: see 'typing…' in the header while the other side writes.",
         "Audio routing in calls: pick your speaker and microphone, WhatsApp-style.",
         "Accounts survive a wiped relay: the device re-registers with the keys it holds."
       ]
@@ -71,7 +85,7 @@
         "Read a letter on one device and your other devices mark it read.",
         "Publish your profile once and every device of yours shows it. Contacts pick up profile changes without writing to you.",
         "Install Stillpost on your home screen. It opens without a network and asks before it updates itself.",
-        "Turn on notifications per relay. A ping says only that mail is waiting \u2014 never who wrote or what.",
+        "Turn on notifications per relay. A ping says only that mail is waiting — never who wrote or what.",
         "Incoming calls ring in a background tab and raise a notification. Switch between front and back cameras mid-call, and portrait video is letterboxed instead of cropped."
       ]
     },
