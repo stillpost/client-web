@@ -362,8 +362,10 @@
     gap: 0.45rem;
     padding: 0.45rem 0.95rem;
     border-radius: 999px;
-    background: rgb(8 10 22 / 0.62);
-    backdrop-filter: blur(10px);
+    background: rgb(8 10 22 / 0.82);
+    /* No backdrop-filter here: blurring live video every frame is the
+       classic phone-GPU jank source, and a more opaque chip reads the
+       same over a bright feed. */
     font-size: var(--t-sm);
     font-weight: 600;
   }
@@ -494,8 +496,7 @@
     gap: 0.35rem;
     padding: 0.2rem 0.55rem;
     border-radius: 8px;
-    background: rgb(8 10 22 / 0.6);
-    backdrop-filter: blur(6px);
+    background: rgb(8 10 22 / 0.8);
     font-size: var(--t-xs);
     font-weight: 600;
     white-space: nowrap;

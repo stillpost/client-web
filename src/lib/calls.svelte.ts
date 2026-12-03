@@ -309,6 +309,7 @@ async function connectLeg(leg: Leg, remoteOffer?: string) {
       if (cur.status !== 'active') {
         cur.status = 'active'
         cur.startedAt = Date.now()
+        void holdAwake(true) // the screen must not sleep mid-call
       }
       void announceRoster()
       void sendSignal(leg, leg.account, leg.devices[0], { type: MEDIA, media: mediaState() }).catch(() => {})
@@ -598,6 +599,35 @@ async function endLeg(leg: Leg, reason: string, notify: boolean) {
   if (wasConnected) void announceRoster()
 }
 
+/** Keeps the screen awake for the length of the call. A PWA whose screen
+ * dims or sleeps mid-call gets its timers throttled and its video paused
+ * - the "lag" of a call that keeps stuttering after you stop touching
+ * the phone. The lock is released whenever the page hides, so it is
+ * re-requested on return. */
+let wakeLock: { released: boolean; release(): Promise<void>; addEventListener(t: string, l: () => void): void } | null = null
+async function holdAwake(on: boolean) {
+  const wl = (navigator as Navigator & { wakeLock?: { request(t: 'screen'): Promise<any> } }).wakeLock
+  if (!wl) return
+  if (!on) {
+    void wakeLock?.release().catch(() => {})
+    wakeLock = null
+    return
+  }
+  if (wakeLock) return
+  try {
+    const lock = await wl.request('screen')
+    wakeLock = lock
+    lock.addEventListener('release', () => {
+      if (wakeLock === lock) wakeLock = null
+    })
+  } catch {
+    wakeLock = null // denied or unsupported: the call still works
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && calls.current?.status === 'active') void holdAwake(true)
+})
+
 /** Destroys every leg, the media and the ringtone; records the call. */
 async function teardown(reason: string) {
   const c = calls.current
@@ -642,6 +672,7 @@ async function teardown(reason: string) {
   }
   c.status = 'ended'
   c.endedReason = reason
+  void holdAwake(false)
   await callSupport.persist()
   setTimeout(() => {
     if (calls.current === c) calls.current = null
