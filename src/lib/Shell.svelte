@@ -18,6 +18,7 @@
   import { plainPreview } from './markdown'
   import { formatWhen } from './time'
   import { now } from './core'
+import { formatSize } from './attachments'
 
   let addDialog = $state<HTMLDialogElement>()
   let relayDialog = $state<HTMLDialogElement>()
@@ -211,6 +212,23 @@
   let setCat = $state<string | null>(null)
   let confirmDelAcct = $state(false)
   let delBusy = $state(false)
+  let storageUsed = $state<string | null>(null)
+  let swState = $state('Checking…')
+  $effect(() => {
+    // About-pane facts, read once when the pane is shown. The storage
+    // estimate is the browser's own number; the service worker state is
+    // read from the registration, not guessed.
+    void (async () => {
+      try {
+        const est = await navigator.storage?.estimate?.()
+        if (est?.usage != null) storageUsed = formatSize(est.usage)
+      } catch { /* not supported: leave the placeholder */ }
+      try {
+        const reg = await navigator.serviceWorker?.getRegistration?.()
+        swState = reg?.active ? 'Active' : reg?.installing ? 'Installing' : 'None'
+      } catch { swState = 'None' }
+    })()
+  })
   const cat = $derived(setCat ?? 'profile')
   async function doDeleteAccount() {
     if (!relay) return
@@ -506,6 +524,10 @@
               <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="4" y="4.5" width="16" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7" /><rect x="4" y="13.5" width="16" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7" /><circle cx="7.5" cy="7.5" r="0.9" fill="currentColor" /><circle cx="7.5" cy="16.5" r="0.9" fill="currentColor" /></svg>
               Relay
             </button>
+            <button class="set-item" class:on={cat === 'about'} onclick={() => (setCat = 'about')}>
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.7" /><path d="M12 11v5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /><circle cx="12" cy="8" r="1" fill="currentColor" /></svg>
+              About
+            </button>
             <button class="set-item danger" class:on={cat === 'danger'} onclick={() => (setCat = 'danger')}>
               <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 4L2.8 20h18.4z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" /><path d="M12 10.5v4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /><circle cx="12" cy="17.2" r="0.9" fill="currentColor" /></svg>
               Danger zone
@@ -627,6 +649,39 @@
               {#if relay.rejected}<div><dt>Discarded letters</dt><dd class="tabular warn">{relay.rejected} failed verification</dd></div>{/if}
             </dl>
             {#if relay.syncError}<p class="error">{relay.syncError}</p>{/if}
+          {:else if cat === 'about'}
+            <h3 class="set-title">About</h3>
+            <div class="about-head">
+              <Postmark id={app.vault.relays[0]?.id ?? 'stillpost'} size={52} />
+              <div>
+                <p class="about-name">Stillpost</p>
+                <p class="muted small">Letters only the recipient can open.</p>
+              </div>
+            </div>
+            <dl class="facts">
+              <div><dt>Version</dt><dd class="tabular">{APP_VERSION}</dd></div>
+              <div><dt>Protocol</dt><dd class="tabular">SPT/1</dd></div>
+              <div><dt>License</dt><dd><a class="about-link" href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noopener noreferrer">Apache 2.0</a></dd></div>
+              <div><dt>Copyright</dt><dd>© 2026 The Stillpost Foundation</dd></div>
+            </dl>
+            <div class="about-links">
+              <a class="about-link" href="https://web.stillpost.dev" target="_blank" rel="noopener noreferrer">Website</a>
+              <a class="about-link" href="https://github.com/stillpost/client-web" target="_blank" rel="noopener noreferrer">Source</a>
+              <a class="about-link" href="/changelog.json" target="_blank" rel="noopener noreferrer">Changelog</a>
+            </div>
+            <p class="label">This device</p>
+            <dl class="facts">
+              <div><dt>Storage used</dt><dd class="tabular">{storageUsed ?? '…'}</dd></div>
+              <div><dt>Service worker</dt><dd class="tabular">{swState}</dd></div>
+              <div><dt>File compression</dt><dd class="tabular">{'CompressionStream' in globalThis ? 'Available' : 'Unavailable'}</dd></div>
+              <div><dt>Relays trusted</dt><dd class="tabular">{app.vault.relays.length}</dd></div>
+              <div><dt>Letters stored</dt><dd class="tabular">{Object.values(app.vault.conversations).reduce((n, c) => n + c.messages.length, 0)}</dd></div>
+            </dl>
+            <p class="muted small">
+              Stillpost is end-to-end encrypted mail through relays you choose. The relay stores sealed envelopes and
+              attachment chunks, and can read none of it. The specification, the clients, and the relay are open source
+              under the Apache License 2.0.
+            </p>
           {:else if cat === 'danger'}
             <h3 class="set-title danger-title">Danger zone</h3>
             {#if confirmDelAcct}
@@ -1296,6 +1351,28 @@
   }
   .set-back {
     display: none;
+  }
+  .about-head {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+  }
+  .about-name {
+    font-size: var(--t-lg);
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+  .about-links {
+    display: flex;
+    gap: 1rem;
+    flex-wrap: wrap;
+  }
+  .about-link {
+    color: var(--accent);
+    text-decoration: none;
+  }
+  .about-link:hover {
+    text-decoration: underline;
   }
   @media (max-width: 760px), (max-height: 540px) {
     /* Full-screen settings on phones: a page, not a floating card. A

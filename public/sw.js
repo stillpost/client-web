@@ -113,7 +113,10 @@ self.addEventListener('fetch', (event) => {
 
 async function navigate(event) {
   try {
-    const res = await fetch(event.request)
+    // no-cache, not default: the HTTP cache may hold a stale index.html,
+    // and serving it flaps the app between versions - the page then sees
+    // a changelog newer than itself and nags on every launch.
+    const res = await fetch(event.request, { cache: 'no-cache' })
     const cache = await caches.open(SHELL)
     cache.put('/', res.clone())
     // The shell moved on; drop cached main chunks the new page no longer
