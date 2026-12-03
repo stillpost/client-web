@@ -1256,9 +1256,13 @@ async function deliver(relay: Relay, contact: Contact, m: Message) {
     // only burn a prekey and queue a duplicate. A note-to-self on a single
     // device therefore has nobody left to seal to — that is success, not
     // failure: the letter lives here, and the mirror below syncs it out.
+    // But other devices WITHOUT fresh prekeys are not that case: they
+    // replenish prekeys the moment they sync, so keep the letter retrying
+    // instead of silently "succeeding" and dropping it on the floor.
     const selfSend = b.account_id === id.account_id
-    const ready = b.devices.filter((d) => d.prekey_spki && d.device_id !== id.device_id)
-    if (ready.length === 0 && !(selfSend && b.devices.some((d) => d.device_id === id.device_id))) throw new RelayError('PREKEYS_EXHAUSTED', 'The recipient has no fresh keys right now. Nothing was sent; try again after they come online.')
+    const others = b.devices.filter((d) => d.device_id !== id.device_id)
+    const ready = others.filter((d) => d.prekey_spki)
+    if (ready.length === 0 && !(selfSend && others.length === 0)) throw new RelayError('PREKEYS_EXHAUSTED', 'The recipient has no fresh keys right now. Nothing was sent; try again after they come online.')
     if (m.attachment) await uploadFor(id, relay, m.attachment)
     // One letter, one ID: every per-device seal reuses it, so all copies —
     // direct and mirrored — dedupe against each other.
