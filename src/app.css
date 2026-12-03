@@ -578,3 +578,35 @@ dialog.gallery {
 .gallery .file-line {
   font-weight: 600;
 }
+
+/* Verification QR: show my code, scan theirs. */
+.verify .qr-row {
+  display: flex;
+  gap: 0.8rem;
+  justify-content: center;
+  align-items: center;
+  min-height: 0;
+}
+.verify .qr {
+  background: #fff;
+  padding: 0.4rem;
+  border-radius: 0.5rem;
+  width: 11rem;
+}
+.verify .qr svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.verify .scan-video {
+  width: 11rem;
+  border-radius: 0.5rem;
+  background: #000;
+}
+.verify .scan-note {
+  text-align: center;
+  font-weight: 600;
+}
+.verify .scan-note.bad {
+  color: #b3261e;
+}

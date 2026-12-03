@@ -10,6 +10,7 @@
   import AttachmentView from './AttachmentView.svelte'
   import Gallery from './Gallery.svelte'
   import { renderMarkdown, onMarkdownClick } from './markdown'
+  import { renderSVG } from 'uqr'
   import { dayLabel, formatTime } from './time'
 
   let { conv, onBack }: { conv: Conversation; onBack: () => void } = $props()
@@ -17,6 +18,16 @@
   let scroller = $state<HTMLDivElement>()
   let verifyDialog = $state<HTMLDialogElement>()
   let code = $state('')
+  // Verification QR: show my code as a QR for the other person to scan, or
+  // scan theirs. A matching scan means the same 60 digits sit on both
+  // screens, so transcription mistakes can't create a false match.
+  let showQr = $state(false)
+  let scanning = $state(false)
+  let scanNote = $state('')
+  let scanVideo = $state<HTMLVideoElement>()
+  let scanStream: MediaStream | null = null
+  const VERIFY_PREFIX = 'stillpost:verify:'
+  const verifyLink = $derived(code ? `${VERIFY_PREFIX}${code.replace(/ /g, '')}` : '')
   let contactDialog = $state<HTMLDialogElement>()
   let fwdDialog = $state<HTMLDialogElement>()
   let nameDraft = $state('')
@@ -93,7 +104,56 @@
 
   async function openVerify() {
     code = await safetyCode(conv.contactId)
+    showQr = false
+    stopVerifyScan()
+    scanNote = ''
     verifyDialog?.showModal()
+  }
+
+  async function startVerifyScan() {
+    scanning = true
+    scanNote = ''
+    try {
+      scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
+      await new Promise((r) => setTimeout(r, 60)) // let the <video> mount
+      if (scanVideo) {
+        scanVideo.srcObject = scanStream
+        await scanVideo.play()
+      }
+      const det = new (window as any).BarcodeDetector({ formats: ['qr_code'] })
+      const tick = async () => {
+        if (!scanning || !scanVideo) return
+        try {
+          const found = await det.detect(scanVideo)
+          const raw = found[0]?.rawValue as string | undefined
+          if (raw) return onVerifyScan(raw)
+        } catch {
+          /* transient decoder hiccups are normal between frames */
+        }
+        setTimeout(tick, 250)
+      }
+      void tick()
+    } catch (e) {
+      stopVerifyScan()
+      scanNote = e instanceof Error && e.name === 'NotAllowedError' ? 'Camera access was declined.' : 'No camera available on this device.'
+    }
+  }
+
+  function stopVerifyScan() {
+    scanning = false
+    scanStream?.getTracks().forEach((t) => t.stop())
+    scanStream = null
+  }
+
+  async function onVerifyScan(raw: string) {
+    const theirs = raw.startsWith(VERIFY_PREFIX) ? raw.slice(VERIFY_PREFIX.length) : raw.trim()
+    if (theirs !== code.replace(/ /g, '')) {
+      scanNote = "The codes don't match. Do not verify this contact."
+      return
+    }
+    stopVerifyScan()
+    scanNote = 'Codes match. Marked verified.'
+    await markVerified(conv.contactId)
   }
 
   let callError = $state('')
@@ -376,13 +436,30 @@
       Read these 60 digits to each other in person or on a call you trust. Your postmarks should match too. If every
       group is the same on both screens, nobody is between you.
     </p>
+    {#if scanNote}<p class="scan-note" class:bad={scanNote.includes("don't match")} role="status">{scanNote}</p>{/if}
+    <div class="qr-row">
+      {#if showQr}
+        <div class="qr">{@html renderSVG(verifyLink, { pixelSize: 5, border: 2, whiteColor: '#ffffff', blackColor: '#12152a' })}</div>
+      {/if}
+      {#if scanning}
+        <video class="scan-video" bind:this={scanVideo} muted playsinline></video>
+      {/if}
+    </div>
     <div class="row">
+      {#if !verified}
+        <button class="btn quiet" onclick={() => (showQr = !showQr)}>{showQr ? 'Hide my QR' : 'Show my code as QR'}</button>
+        {#if !scanning}
+          <button class="btn quiet" onclick={startVerifyScan}>Scan their code</button>
+        {:else}
+          <button class="btn quiet" onclick={stopVerifyScan}>Stop scanning</button>
+        {/if}
+      {/if}
       {#if verified}
         <button class="btn quiet" onclick={async () => { await unverify(conv.contactId); verifyDialog?.close() }}>Remove verification</button>
       {:else}
         <button class="btn patina" onclick={async () => { await markVerified(conv.contactId); verifyDialog?.close() }}>They match. Mark verified</button>
       {/if}
-      <button class="btn quiet" onclick={() => verifyDialog?.close()}>Close</button>
+      <button class="btn quiet" onclick={() => { stopVerifyScan(); verifyDialog?.close() }}>Close</button>
     </div>
   </div>
 </dialog>
