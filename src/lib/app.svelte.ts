@@ -30,10 +30,13 @@ const persist = () => saveVault(app.vault)
 export async function boot() {
   try {
     app.vault = await loadVault()
-    // Vaults written before groups existed.
+    // Vaults written before a field existed keep loading: back-fill the
+    // defaults here so a refresh after an update never renders an older
+    // vault into code that expects the new shape.
     app.vault.groups ??= {}
     app.vault.orphanChains ??= []
     app.vault.heldTexts ??= []
+    app.vault.packs ??= []
   } catch (e) {
     app.loadError = `Local data couldn't be decrypted on this device (${String(e)}).`
   }
