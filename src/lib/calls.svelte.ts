@@ -212,6 +212,9 @@ function localMedia(video: boolean): Promise<MediaStream> {
       audio: browserDsp(true),
       video: video ? { width: { ideal: 1280 }, height: { ideal: 720 } } : false,
     })
+    // Seed the tracked facing from the camera we actually got, so the
+    // first flip requests the other one even where facingMode is absent.
+    facing = rawMedia.getVideoTracks()[0]?.getSettings().facingMode === 'environment' ? 'environment' : 'user'
     // The cleaned microphone is what gets encrypted and sent.
     voice = await cleanVoice(rawMedia)
     voice.setEnabled(calls.current?.noiseReduction ?? true)
@@ -458,9 +461,14 @@ export async function decline() {
 
 export async function hangup(reason = 'Ended') {
   const c = calls.current
-  if (!c) return
-  await Promise.allSettled([...legs.values()].map((l) => Promise.allSettled(l.devices.map((d) => sendSignal(l, l.account, d, { type: HANGUP })))))
+  if (!c || c.status === 'ended') return
+  // End the call here first: the screen must respond on the first press.
+  // The goodbye signals go out best-effort afterwards - a stalled relay
+  // or a dead device must not hold the hangup hostage while the caller
+  // stares at a call that is, for them, already over.
+  const snapshot = [...legs.values()]
   await teardown(reason)
+  void Promise.allSettled(snapshot.flatMap((l) => l.devices.map((d) => sendSignal(l, l.account, d, { type: HANGUP }))))
 }
 
 function mediaState() {
@@ -530,11 +538,18 @@ export function toggleCamera() {
 /** Switches the camera on phones: front to back and back again. The fresh
  * track replaces the old one in every sender; the SFrame transform belongs
  * to the sender, so the stream stays encrypted without a renegotiation. */
+/** Which camera the local stream came from, tracked here because
+ * getSettings().facingMode is undefined on many devices - reading it
+ * made every flip request the same camera and the button looked dead. */
+let facing: 'user' | 'environment' = 'user'
+let flipping = false
+
 export async function flipCamera() {
   const c = calls.current
   const track = rawMedia?.getVideoTracks()[0]
-  if (!c?.local || !track) return
-  const next = track.getSettings().facingMode === 'environment' ? 'user' : 'environment'
+  if (!c?.local || !track || flipping) return
+  flipping = true
+  const next = facing === 'user' ? 'environment' : 'user'
   let fresh: MediaStream
   try {
     fresh = await navigator.mediaDevices.getUserMedia({
@@ -542,9 +557,11 @@ export async function flipCamera() {
       audio: false,
     })
   } catch {
+    flipping = false
     return // one camera, or the switch was refused: keep looking as we were
   }
   const nt = fresh.getVideoTracks()[0]
+  facing = next
   rawMedia!.removeTrack(track)
   rawMedia!.addTrack(nt)
   c.local.removeTrack(track)
@@ -555,6 +572,7 @@ export async function flipCamera() {
     }
   }
   track.stop()
+  flipping = false
   announceMedia()
 }
 
