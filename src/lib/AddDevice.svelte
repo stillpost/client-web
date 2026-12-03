@@ -67,7 +67,7 @@
       await pairingOpen(relayId, start.secret, start.beacon_key)
       left = 600
       const host = relay?.host ?? ''
-      link = `${location.origin}/#pair=${host}&code=${start.code}`
+      link = `stillpost://pair?host=${host}&code=${start.code}`
       qr = renderSVG(link, { pixelSize: 6, border: 2, whiteColor: '#ffffff', blackColor: '#12152a' })
       phase = 'waiting'
       void poll()

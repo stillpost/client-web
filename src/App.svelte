@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { app, boot, eraseEverything, parsePairingHash, clearPairingHash } from './lib/app.svelte'
+  import { app, boot, eraseEverything, parsePairingHash, clearPairingHash, parseToHash, clearToHash, deepLink } from './lib/app.svelte'
   import Onboarding from './lib/Onboarding.svelte'
   import Shell from './lib/Shell.svelte'
   import Pairing from './lib/Pairing.svelte'
@@ -17,6 +17,7 @@
   // A `#pair=…` link (from a scanned or opened QR) starts pairing directly.
   let pairing = $state(false)
   const pairLink = parsePairingHash()
+  const toLink = parseToHash()
   const hasAccount = $derived(app.vault.relays.some((r) => r.account))
   // Onboarding shows only while there is no account on this device and the
   // user has not just finished creating one. Deriving it from the vault (not
@@ -26,6 +27,11 @@
   const onboarded = $derived(hasAccount || finished)
   $effect(() => {
     if (!app.ready) return
+    // An address link only means something once the app is usable.
+    if (toLink && onboarded && deepLink.to === null) {
+      deepLink.to = toLink
+      clearToHash()
+    }
     // An updated install shows its changelog once — but never on a first
     // run, when there is nothing "new" relative to anything.
     try {
