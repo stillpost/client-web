@@ -733,6 +733,128 @@ export function markRead(convId: string) {
     const last = c.messages[c.messages.length - 1]
     if (relay?.account && last) void mirror(relay, { kind: 'read', conv: c.contactId, at: last.at })
   }
+  if (c) void sendReadReceipt(c)
+}
+
+/** The highest message id this device has shown the user for a
+ * conversation, per peer — so a receipt is sent once, not per open. */
+const readReceipts = new Map<string, string>()
+const readReceiptInFlight = new Set<string>()
+
+/** Tells the peer, with a signed letter they can verify, how far this
+ * device has read. One-to-one only: group receipts need per-sender
+ * tracking and wait for a reviewed design. */
+async function sendReadReceipt(c: Conversation) {
+  const relay = relayById(c.relayId)
+  const contact = app.vault.contacts[c.contactId]
+  if (!relay?.account || !contact || contact.self || c.messages.length === 0) return
+  const last = c.messages[c.messages.length - 1]
+  if (last.from !== 'them' && last.from !== 'event') return
+  const prior = readReceipts.get(c.id)
+  if (prior === last.id) return
+  if (readReceiptInFlight.has(c.id)) return
+  readReceiptInFlight.add(c.id)
+  try {
+    // Deterministic CBOR: {0: bstr(n) up-to message id}.
+    const idBytes = fromHex(last.id)
+    const raw = new Uint8Array(4 + idBytes.length)
+    raw[0] = 0xa1 // map(1)
+    raw[1] = 0x00 // key 0
+    raw[2] = 0x58 // bstr, one-byte length
+    raw[3] = idBytes.length
+    raw.set(idBytes, 4)
+    await signalTo(relay, contact, CT_READ, toHex(raw), MESSAGE_TTL)
+    readReceipts.set(c.id, last.id)
+  } catch {
+    // Receipts are advisory: a failed one is retried on the next open.
+  } finally {
+    readReceiptInFlight.delete(c.id)
+  }
+}
+
+/** Sends an ephemeral one-to-one signal — typing notice or read receipt —
+ * sealed to every active device of the contact. Never stored, never
+ * mirrored, never retried: the next event supersedes it. */
+async function signalTo(relay: Relay, contact: Contact, contentType: number, bodyHex: string, ttl: number) {
+  const id = await identity()
+  const username = contact.addresses[relay.id]
+  const b = await lookup(relay, `${username}@${relay.host}`)
+  if (b.account_id !== contact.accountId) return
+  const convId = await core<string>('conversation_id', { a: myAccount(), b: contact.accountId })
+  const envelopes: string[] = []
+  for (const d of b.devices.filter((d) => d.prekey_spki)) {
+    const sealed = await core<{ envelope: string }>('seal_extension', {
+      identity: id,
+      to: { account_id: b.account_id, device_id: d.device_id, prekey_spki: d.prekey_spki, server_id: relay.id },
+      content_type: contentType,
+      conversation_id: convId,
+      body: bodyHex,
+      now: now(),
+      ttl,
+    })
+    envelopes.push(sealed.envelope)
+  }
+  if (!envelopes.length) return
+  const res = await control<{ results: { status_name: string }[] }>(id, relay.info, relay.url, Op.send, { envelopes })
+  if (import.meta.env.DEV && res.results.some((r) => r.status_name !== 'OK')) {
+    console.error('[stillpost] signal refused:', res.results.map((r) => r.status_name).join(','))
+  }
+}
+
+const lastTypingSent = new Map<string, number>()
+
+/** Called from the composer as the user types. Rate-limited: one notice
+ * every few seconds while the keystrokes keep coming. */
+export function sendTyping(convId: string) {
+  const c = app.vault.conversations[convId]
+  const relay = relayById(c?.relayId)
+  const contact = c ? app.vault.contacts[c.contactId] : undefined
+  if (!relay?.account || !contact || contact.self) return
+  const t = now()
+  if (t - (lastTypingSent.get(convId) ?? 0) < 2.5) return // seconds, not ms
+  lastTypingSent.set(convId, t)
+  // Deterministic CBOR: the empty map.
+  void signalTo(relay, contact, CT_TYPING, 'a0', 30).catch((e) => console.error('[stillpost] typing notice failed', e))
+}
+
+export function isTyping(contactId: string): boolean {
+  return (app.vault.contacts[contactId]?.typingUntil ?? 0) > now()
+}
+
+function noteTyping(contactId: string) {
+  const c = app.vault.contacts[contactId]
+  if (c) c.typingUntil = now() + 6
+}
+
+/** Applies a peer's read receipt: every letter of mine up to and
+ * including the acknowledged id counts as read. Advisory — an unknown id
+ * is ignored, never an error. */
+function applyReadReceipt(relay: Relay, contact: Contact, msg: Opened) {
+  if (!msg.body || msg.body.length < 8) return
+  try {
+    // {0: bstr(n) up-to id}: 0xa1 0x00 0x58 <n> <n octets>.
+    const raw = fromHex(msg.body)
+    if (raw[0] !== 0xa1 || raw[1] !== 0x00 || raw[2] !== 0x58 || raw.length < 5) return
+    const n = raw[3]
+    if (n === 0 || 4 + n > raw.length) return
+    const upTo = toHex(raw.slice(4, 4 + n))
+    const conv = app.vault.conversations[`${relay.id}:${contact.accountId}`]
+    if (!conv) return
+    const idx = conv.messages.findIndex((m) => m.id === upTo)
+    if (idx < 0) return
+    const at = now()
+    let changed = false
+    for (let i = 0; i <= idx; i++) {
+      const m = conv.messages[i]
+      if (m.from === 'me' && !m.readAt) {
+        m.readAt = at
+        changed = true
+      }
+    }
+    if (changed) void persist()
+  } catch {
+    // Malformed receipts are ignored.
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -830,6 +952,10 @@ async function deliver(relay: Relay, contact: Contact, m: Message) {
 
 const CT_GROUP_STATE = 64
 const CT_SENDER_KEY = 65
+/** Typing notice (§15.8 spirit): ephemeral, never stored, short-lived. */
+const CT_TYPING = 6
+/** Read receipt: the highest message id the sender has seen. */
+const CT_READ = 7
 const ROTATE_AFTER_MESSAGES = 1000
 const ROTATE_AFTER_SEC = 7 * 86400
 const HELD_TTL_SEC = 7 * 86400
@@ -1488,6 +1614,17 @@ async function handleItems(relay: Relay, id: Identity, items: FetchItem[]) {
       }
       const contact = upsertContact(relay, msg.sender_account_id, item.sender_root_spki, item.sender_username)
       await ingestProfile(relay, contact, item.sender_profile)
+      if (msg.content_type === CT_TYPING) {
+        // Ephemeral by design: nothing stored, the timestamp ages out.
+        noteTyping(contact.accountId)
+        acks.push(msg.message_id)
+        continue
+      }
+      if (msg.content_type === CT_READ) {
+        applyReadReceipt(relay, contact, msg)
+        acks.push(msg.message_id)
+        continue
+      }
       if (msg.content_type === CT_GROUP_STATE || msg.content_type === CT_SENDER_KEY) {
         if (msg.content_type === CT_GROUP_STATE) await receiveGroupState(relay, msg)
         else await receiveSenderKey(msg)
@@ -1638,6 +1775,7 @@ async function applyMirror(relay: Relay, msg: Opened) {
     conv.updatedAt = Math.max(conv.updatedAt, m.at)
     if (m.attachment) autoFetch(conv.id, m.id)
     if (m.from === 'them' && (app.selectedConversation !== conv.id || document.hidden)) conv.unread++
+    else if (m.from === 'them') void sendReadReceipt(conv)
   }
   if (p.kind === 'msg' && p.message) {
     applyOne({ conv: p.conv!, root: p.root, username: p.username, message: p.message })

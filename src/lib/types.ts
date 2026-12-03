@@ -97,6 +97,8 @@ export interface Contact {
   addresses: Record<string, string>
   /** Set when an address we knew now resolves to a different account. */
   identityWarning?: string
+  /** Unix time until which this contact last looked typing (ephemeral). */
+  typingUntil?: number
   /** Published profiles, per relay: relay id -> highest-sequence view. */
   profiles?: Record<string, ProfileView>
 }
@@ -131,6 +133,8 @@ export interface Message {
   /** Outbox (§15): automatic retries for transient failures. */
   attempts?: number
   nextTry?: number
+  /** When the peer acknowledged reading this letter (read receipt). */
+  readAt?: number
 }
 
 export interface Conversation {

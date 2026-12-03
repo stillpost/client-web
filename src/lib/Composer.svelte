@@ -12,6 +12,7 @@
     disabled = false,
     reply = null,
     onCancelReply,
+    onTyping,
   }: {
     placeholder: string
     onText: (text: string) => void
@@ -20,6 +21,7 @@
     disabled?: boolean
     reply?: { name: string; text: string } | null
     onCancelReply?: () => void
+    onTyping?: () => void
   } = $props()
 
   let draft = $state('')
@@ -155,7 +157,7 @@
       </button>
       <input bind:this={picker} type="file" multiple class="visually-hidden" tabindex="-1" aria-hidden="true" onchange={(e) => { if (e.currentTarget.files) addFiles(e.currentTarget.files); e.currentTarget.value = '' }} />
       <label class="visually-hidden" for="draft">Letter</label>
-      <textarea id="draft" name="draft" bind:value={draft} onkeydown={onKey} onpaste={onPaste} rows="1" placeholder={staged.length ? 'Add a caption' : placeholder} {disabled}></textarea>
+      <textarea id="draft" name="draft" bind:value={draft} onkeydown={onKey} onpaste={onPaste} oninput={onTyping} rows="1" placeholder={staged.length ? 'Add a caption' : placeholder} {disabled}></textarea>
       {#if draft.trim() || staged.length}
         <button class="btn" {disabled}>Send</button>
       {:else}
