@@ -85,10 +85,70 @@ md.renderer.rules.fence = (tokens, idx) => {
 }
 md.renderer.rules.code_block = md.renderer.rules.fence
 
-const cache = new Map<string, string>()
+// Inline pack emoji: `:name:` becomes an <img> from the user's own installed
+// packs, resolved to a local object URL. A core rule (not a text replace on
+// the output) so code spans and fences are never touched; only plain text
+// tokens are split. The name grammar is deliberately narrow, and the src is
+// always a URL this device minted from a verified pack item, so the raw
+// html_inline token carries nothing attacker-controlled.
+//
+// The emoji source is injected (setEmojiSource) rather than imported, so
+// this module stays free of app state and testable in plain bun test.
+const SHORTCODE = /:([a-z0-9_+-]{2,32}):/g
+let emojiResolve: ((name: string) => string | undefined) | null = null
+let emojiRev: () => number = () => 0
 
-/** Markdown → safe HTML for a letter (memoised). */
+/** Wires the pack emoji resolver and its revision counter. Called once by
+ * the packs module at startup. */
+export function setEmojiSource(resolve: (name: string) => string | undefined, rev: () => number) {
+  emojiResolve = resolve
+  emojiRev = rev
+}
+
+md.core.ruler.push('stillpost_emoji', (state) => {
+  for (const block of state.tokens) {
+    if (block.type !== 'inline' || !block.children) continue
+    const kids = block.children
+    for (let j = 0; j < kids.length; j++) {
+      const t = kids[j]
+      if (t.type !== 'text') continue
+      SHORTCODE.lastIndex = 0
+      if (!SHORTCODE.test(t.content)) continue
+      SHORTCODE.lastIndex = 0
+      const parts = t.content.split(/(:[a-z0-9_+-]{2,32}:)/)
+      const out = []
+      for (const part of parts) {
+        const m = /^:([a-z0-9_+-]{2,32}):$/.exec(part)
+        const url = m && emojiResolve ? emojiResolve(m[1]) : undefined
+        if (url) {
+          const tok = new state.Token('html_inline', '', 0)
+          tok.content = `<img class="emoji" src="${url}" alt="${part}" title="${part}">`
+          out.push(tok)
+        } else if (part === t.content) {
+          out.push(t)
+        } else {
+          const tok = new state.Token('text', '', 0)
+          tok.content = part
+          out.push(tok)
+        }
+      }
+      kids.splice(j, 1, ...out)
+      j += out.length - 1
+    }
+  }
+})
+
+const cache = new Map<string, string>()
+let cacheRev = -1
+
+/** Markdown → safe HTML for a letter (memoised; invalidated when pack emoji
+ * finish loading, since a letter's shortcode may resolve late). */
 export function renderMarkdown(text: string): string {
+  const rev = emojiRev()
+  if (cacheRev !== rev) {
+    cache.clear()
+    cacheRev = rev
+  }
   let out = cache.get(text)
   if (out === undefined) {
     out = md.render(text)

@@ -405,3 +405,98 @@ dialog::backdrop {
 .hljs-strong {
   font-weight: 700;
 }
+
+/* Pack emoji rendered inline in letters. */
+.md img.emoji {
+  display: inline-block;
+  height: 1.3em;
+  width: auto;
+  vertical-align: -0.25em;
+  margin: 0 0.1em;
+}
+
+/* Pack-share notice: a system-style line, not a letter bubble. */
+.bubble.pack-note {
+  font-style: italic;
+  color: var(--muted);
+  background: none;
+  border: 1px dashed var(--rule);
+}
+
+/* Composer pack picker popover. */
+.pack-wrap {
+  position: relative;
+  display: flex;
+}
+.pack-pop {
+  position: absolute;
+  bottom: calc(100% + 0.5rem);
+  left: 0;
+  z-index: 30;
+  width: min(21rem, 80vw);
+  max-height: 22rem;
+  overflow-y: auto;
+  padding: 0.8rem;
+  display: grid;
+  gap: 0.9rem;
+  background: var(--sheet);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-s);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.28);
+}
+.pack-block {
+  display: grid;
+  gap: 0.5rem;
+}
+.pack-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.pack-name {
+  font-weight: 700;
+}
+.pack-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(3.4rem, 1fr));
+  gap: 0.4rem;
+}
+.pack-item {
+  display: grid;
+  place-items: center;
+  padding: 0.3rem;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-xs, 6px);
+  background: var(--bg, transparent);
+  cursor: pointer;
+}
+.pack-item img {
+  max-width: 100%;
+  max-height: 3.2rem;
+}
+.pack-item.emoji-pick img {
+  max-height: 2.2rem;
+}
+.pack-item:hover {
+  border-color: var(--rule-strong);
+}
+
+/* Settings: pack rows and the create form. */
+.pack-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+.pack-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+  margin-top: 0.4rem;
+}
+.pack-form .field {
+  width: auto;
+  min-width: 8rem;
+}

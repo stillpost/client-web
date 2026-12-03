@@ -8,5 +8,5 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 core="$root/../protocol"
 (cd "$core" && cargo build -q --lib --target wasm32-unknown-unknown --release)
 wasm-bindgen --target web --out-dir "$root/src/wasm" --out-name stillpost_core \
-  "$core/target/wasm32-unknown-unknown/release/stillpost_protocol.wasm"
+  "$core/target/wasm32-unknown-unknown/release/stillpost_core.wasm"
 ls -la "$root/src/wasm" | awk 'NR>1 {print $5, $9}'
