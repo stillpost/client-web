@@ -2,7 +2,7 @@
   import { app, profileOf, contactAddress } from './app.svelte'
   import {
     calls, accept, decline, hangup, toggleMute, toggleCamera, flipCamera, toggleNoise, peerName, participantName,
-    canPresent, startPresenting, stopPresenting, listAudioDevices, pickMic, audioRoute, supportsOutputPick,
+    canPresent, startPresenting, stopPresenting, listAudioDevices, pickMic, audioRoute, supportsOutputPick, flip,
     type Participant,
   } from './calls.svelte'
   import ContextMenu from './ContextMenu.svelte'
@@ -94,7 +94,7 @@
       c?.local?.getVideoTracks().length === 1 &&
       navigator.mediaDevices?.enumerateDevices !== undefined,
   )
-  let cameraCount = $state(2)
+  let cameraCount = $state(0) // hidden until known: a dead button is worse than no button
   $effect(() => {
     if (!c?.local?.getVideoTracks().length) return
     navigator.mediaDevices
@@ -281,7 +281,7 @@
             <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="3" y="6.5" width="12.5" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="M16.5 10.5l4.5-3v9l-4.5-3z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />{#if c.cameraOff}<path d="M4 4l16 16" stroke="currentColor" stroke-width="2" stroke-linecap="round" />{/if}</svg>
           </button>
           {#if cameraCount > 1}
-            <button class="ctl" onclick={flipCamera} aria-label="Switch camera" title="Switch between front and back camera">
+            <button class="ctl" class:busy={flip.busy} class:denied={flip.denied} onclick={flipCamera} aria-label="Switch camera" title="Switch between front and back camera">
               <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M8 4h8a3 3 0 013 3v2.5M16 20H8a3 3 0 01-3-3v-2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /><path d="M16.5 7l2.5 2.5L16.5 12M7.5 17L5 14.5 7.5 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>
             </button>
           {/if}
@@ -686,6 +686,19 @@
     position: relative;
     display: flex;
     gap: 1.1rem;
+  }
+  .ctl.busy {
+    opacity: 0.55;
+    pointer-events: none;
+  }
+  .ctl.denied {
+    animation: ctl-shake 0.4s;
+  }
+  @keyframes ctl-shake {
+    20% { transform: translateX(-3px); }
+    40% { transform: translateX(3px); }
+    60% { transform: translateX(-2px); }
+    80% { transform: translateX(2px); }
   }
   .ctl {
     width: 3.75rem;
