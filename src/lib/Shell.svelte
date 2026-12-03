@@ -436,13 +436,13 @@
   {#if relay}
     <div class="dialog-body settings" class:showing-pane={setCat !== null}>
       <aside class="set-nav">
+        <button class="sheet-x set-x" aria-label="Close settings" onclick={() => relayDialog?.close()}>✕</button>
         <div class="identity">
           <Postmark id={relay.id} size={44} />
           <div>
             <h2>{relay.host}</h2>
             <p class="muted small">Trusted {formatWhen(relay.trustedAt, true)}</p>
           </div>
-          <button class="sheet-x" aria-label="Close settings" onclick={() => relayDialog?.close()}>✕</button>
         </div>
         {#if relay.account}
           <nav class="set-list" aria-label="Settings sections">
@@ -1117,14 +1117,18 @@
     max-height: min(42rem, calc(100dvh - 3rem));
   }
   .settings {
+    position: relative; /* the ✕ anchors to the whole dialog */
     display: grid;
     grid-template-columns: 16rem minmax(0, 1fr);
+    /* auto then minmax(0, 1fr): two stretching auto rows pushed the pane
+       content to the vertical middle of a full-screen phone. */
+    grid-template-rows: auto minmax(0, 1fr);
+    align-content: start;
     gap: 0;
     padding: 0;
     width: 100%; /* the dialog owns the width; a fixed one overflowed by the border */
   }
   .set-nav {
-    position: relative; /* the ✕ anchors here, not to the title block */
     border-right: 1px solid var(--rule);
     padding: 1.2rem 0.9rem;
     display: grid;
@@ -1132,25 +1136,20 @@
     align-content: start;
     min-width: 0;
   }
-  .set-nav .identity {
-    position: static;
-  }
-  .set-nav .sheet-x {
-    top: 1.2rem;
-    right: 0.4rem;
-  }
-  .set-nav .identity {
-    /* The ✕ is absolute at this block's top-right; reserve its width so
-       the title never runs underneath it. */
-    padding-right: 2.6rem;
-  }
   .set-nav .identity > div {
     min-width: 0;
   }
+  .set-nav .identity h2,
   .set-nav .identity p {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .set-x {
+    position: absolute;
+    top: 0.9rem;
+    right: 0.9rem;
+    z-index: 1;
   }
   .set-list {
     display: grid;
@@ -1196,7 +1195,7 @@
     background: color-mix(in srgb, var(--wax) 12%, transparent);
   }
   .set-pane {
-    padding: 1.4rem 1.6rem;
+    padding: 3.4rem 1.6rem 1.4rem;
     overflow-y: auto;
     display: grid;
     /* minmax(0, 1fr), not auto: the address is one unbreakable word and
@@ -1264,7 +1263,7 @@
       opacity: 0.7;
     }
     .set-pane {
-      padding: 1rem 1.1rem 2rem;
+      padding: 3rem 1.1rem 2rem;
       overflow-y: auto;
     }
     .set-back {
