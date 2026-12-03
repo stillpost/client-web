@@ -19,6 +19,36 @@
   let relayId = $state<string | null>(initial)
   let copied = $state(false)
 
+  // The public relay directory: a small list served from the same origin
+  // the app already trusts for its updates. Fetching it is optional - a
+  // failure just hides the section, and onboarding never depends on it.
+  type DirRelay = { name: string; host: string; note?: string }
+  let directory = $state<DirRelay[] | null>(null)
+  $effect(() => {
+    if (step !== 'lookup' || directory) return
+    fetch('/relays.json')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => (Array.isArray(j?.relays) && j.relays.length ? (directory = j.relays) : null))
+      .catch(() => {})
+  })
+  async function doLookup() {
+    if (!input.trim() || busy) return
+    busy = true
+    error = ''
+    try {
+      found = await inspectRelay(input)
+      step = 'confirm'
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err)
+    } finally {
+      busy = false
+    }
+  }
+  async function pick(r: DirRelay) {
+    input = r.host
+    await doLookup()
+  }
+
   const relay = $derived(relayById(relayId))
 
   // Account naming: a chosen handle (default) or a private random alias.
@@ -55,17 +85,7 @@
 
   async function lookup(e: SubmitEvent) {
     e.preventDefault()
-    if (!input.trim()) return
-    busy = true
-    error = ''
-    try {
-      found = await inspectRelay(input)
-      step = 'confirm'
-    } catch (err) {
-      error = err instanceof Error ? err.message : String(err)
-    } finally {
-      busy = false
-    }
+    await doLookup()
   }
 
   async function trust() {
@@ -120,6 +140,19 @@
       <div class="actions">
         <button class="btn" disabled={busy || !input.trim()}>{busy ? 'Looking up…' : 'Look up relay'}</button>
       </div>
+      {#if directory}
+        <div class="dir">
+          <p class="label">Or start on a public relay</p>
+          {#each directory as r (r.host)}
+            <button class="dir-row" onclick={() => pick(r)} disabled={busy}>
+              <span class="dir-name">{r.name}</span>
+              <span class="dir-host">{r.host}</span>
+              {#if r.note}<span class="dir-note">{r.note}</span>{/if}
+            </button>
+          {/each}
+          <p class="muted small">These are run by others. Whichever you pick, its fingerprint is shown before you trust it.</p>
+        </div>
+      {/if}
     </form>
   {:else if step === 'confirm' && found}
     <div class="stack">
@@ -268,6 +301,44 @@
   }
   .small {
     font-size: var(--t-sm);
+  }
+  .dir {
+    display: grid;
+    gap: 0.5rem;
+    padding-top: 0.4rem;
+    border-top: 1px solid var(--rule);
+  }
+  .dir-row {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0.15rem 0.75rem;
+    padding: 0.55rem 0.8rem;
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    background: var(--surface);
+    text-align: left;
+    cursor: pointer;
+    font: inherit;
+    color: inherit;
+  }
+  .dir-row:hover {
+    border-color: var(--ink);
+  }
+  .dir-name {
+    font-weight: 600;
+  }
+  .dir-host {
+    font-family: var(--mono);
+    font-size: var(--t-xs);
+    opacity: 0.75;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .dir-note {
+    grid-column: 1 / -1;
+    font-size: var(--t-xs);
+    opacity: 0.7;
   }
   .actions {
     display: flex;
