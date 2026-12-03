@@ -62,7 +62,7 @@
   }
 
   $effect(() => {
-    const unread = Object.values(app.vault.conversations).reduce((n, c) => n + c.unread, 0)
+    const unread = Object.values(app.vault.conversations).reduce((n, c) => n + (c.unread ?? 0), 0)
     document.title = unread ? `(${unread}) Stillpost` : 'Stillpost'
   })
 </script>
