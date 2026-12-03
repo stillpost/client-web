@@ -328,10 +328,12 @@
     x={m.x}
     y={m.y}
     items={[
-      ...(!target?.retracted ? reactionPicks.map((emoji: string) => ({
-        label: `${emoji}${target?.reactions?.[emoji]?.length ? ` ${target.reactions[emoji].length}` : ''}${target?.reactions?.[emoji]?.includes(myAccount()) ? ' ✓' : ''}`,
+      ...(!target?.retracted ? [{ row: reactionPicks.map((emoji: string) => ({
+        label: emoji,
+        picked: target?.reactions?.[emoji]?.includes(myAccount()),
         run: () => { if (target) void toggleReaction(conv.id, target.id, emoji) },
-      })) : []),
+      })) }] : []),
+      { sep: true },
       { label: 'Reply', run: () => { if (target) reply = target } },
       { label: 'Copy text', run: () => void navigator.clipboard.writeText(target?.text ?? '') },
       { label: 'Forward', run: () => { if (target && !target.retracted) { forwarding = target; fwdDialog?.showModal() } } },
