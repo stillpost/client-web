@@ -1,5 +1,7 @@
 <script lang="ts">
   import { app, relayById, addressOf, contactName, strangerName, profileOf, memberName, startConversation, createGroup, markRead, eraseEverything, removeRelay, pushState, pushEnable, pushDisable, deleteConversation, identity, type PushState } from './app.svelte'
+  import { exportBackup, importBackup } from './backup'
+  import { saveVault } from './vault'
   import { createPack, uploadPack, deletePack } from './packs.svelte'
   import ContextMenu from './ContextMenu.svelte'
   import { APP_VERSION } from './version'
@@ -37,6 +39,50 @@
   let toBusy = $state(false)
   let copied = $state(false)
   let confirmErase = $state(false)
+  // Encrypted backup: one passphrase protects the exported vault; import
+  // replaces everything on this device after a deliberate confirmation.
+  let backupPass = $state('')
+  let backupPass2 = $state('')
+  let backupBusy = $state(false)
+  let backupError = $state('')
+  let backupFile = $state<File | null>(null)
+  let backupInput = $state<HTMLInputElement>()
+
+  async function downloadBackup() {
+    backupError = ''
+    if (!backupPass) { backupError = 'Choose a passphrase first.'; return }
+    if (backupPass !== backupPass2) { backupError = 'The two passphrases don\'t match.'; return }
+    backupBusy = true
+    try {
+      const blob = await exportBackup($state.snapshot(app.vault), backupPass)
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob)
+      a.download = `stillpost-backup-${new Date().toISOString().slice(0, 10)}.json`
+      a.click()
+      URL.revokeObjectURL(a.href)
+      backupPass = ''
+      backupPass2 = ''
+    } catch (e) {
+      backupError = e instanceof Error ? e.message : String(e)
+    } finally {
+      backupBusy = false
+    }
+  }
+
+  async function restoreBackup() {
+    backupError = ''
+    if (!backupFile) { backupError = 'Choose a backup file first.'; return }
+    if (!backupPass) { backupError = 'Enter the backup\'s passphrase.'; return }
+    backupBusy = true
+    try {
+      const v = await importBackup(backupFile, backupPass)
+      await saveVault(v)
+      location.reload()
+    } catch (e) {
+      backupError = e instanceof Error ? e.message : String(e)
+      backupBusy = false
+    }
+  }
   let push = $state<PushState>('unsupported')
   let pushBusy = $state(false)
 
@@ -381,6 +427,7 @@
           <h2>{relay.host}</h2>
           <p class="muted small">Trusted {formatWhen(relay.trustedAt, true)}</p>
         </div>
+        <button class="sheet-x" aria-label="Close settings" onclick={() => relayDialog?.close()}>✕</button>
       </div>
       {#if relay.account}
         {@const mine = relay.account.profile}
@@ -457,6 +504,33 @@
           <button class="btn danger" onclick={async () => { relayDialog?.close(); await removeRelay(relay.id) }}>Remove relay and its letters</button>
         {/if}
       </div>
+      <details class="backup">
+        <summary>Backup</summary>
+        <p class="muted small">
+          Export this account — its keys, contacts, and letter history — encrypted under a passphrase. Keep the file
+          somewhere safe and the passphrase somewhere safer: without both, the backup is unreadable. Attachments are
+          not included; letters keep their text, and files still on the relay re-download after a restore.
+        </p>
+        <div class="backup-grid">
+          <div>
+            <p class="label">Export</p>
+            <input class="field" type="password" bind:value={backupPass} placeholder="Passphrase" autocomplete="new-password" />
+            <input class="field" type="password" bind:value={backupPass2} placeholder="Repeat passphrase" autocomplete="new-password" />
+            <button class="btn quiet" disabled={backupBusy} onclick={downloadBackup}>{backupBusy ? 'Encrypting…' : 'Download backup'}</button>
+          </div>
+          <div>
+            <p class="label">Restore</p>
+            <input class="visually-hidden" type="file" accept="application/json,.json" bind:this={backupInput} onchange={(e) => (backupFile = e.currentTarget.files?.[0] ?? null)} />
+            <button class="btn quiet small-btn" onclick={() => backupInput?.click()}>{backupFile ? backupFile.name : 'Choose backup file'}</button>
+            <input class="field" type="password" bind:value={backupPass} placeholder="Backup passphrase" autocomplete="off" />
+            {#if backupFile}
+              <p class="muted small">Restoring replaces everything on this device with the backup's contents.</p>
+              <button class="btn danger" disabled={backupBusy} onclick={restoreBackup}>{backupBusy ? 'Restoring…' : 'Restore and reload'}</button>
+            {/if}
+          </div>
+        </div>
+        {#if backupError}<p class="error" role="alert">{backupError}</p>{/if}
+      </details>
       <details class="erase">
         <summary>Erase this device</summary>
         <p class="muted small">Deletes every key, relay, and letter stored in this browser. Without a backup, the accounts can't be recovered.</p>
@@ -666,12 +740,13 @@
     border-color: var(--rule-strong);
   }
   .add {
-    color: var(--graphite);
-    border: 1.5px dashed var(--rule-strong);
+    color: var(--ink-soft);
+    border: 1.5px dashed var(--surface2);
   }
   .add:hover {
-    color: var(--ink);
-    border-color: var(--ink);
+    color: var(--accent);
+    border-color: var(--accent);
+    background: var(--accent-wash);
   }
   .badge {
     position: absolute;
@@ -865,6 +940,26 @@
 
   .dialog-body {
     padding: clamp(1.25rem, 4vw, 2rem);
+  }
+  .identity {
+    position: relative;
+  }
+  .sheet-x {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 2rem;
+    height: 2rem;
+    border: none;
+    border-radius: 8px;
+    background: none;
+    color: var(--graphite);
+    font-size: 0.95rem;
+    cursor: pointer;
+  }
+  .sheet-x:hover {
+    color: var(--ink);
+    background: var(--patina-wash);
   }
   .details {
     display: grid;

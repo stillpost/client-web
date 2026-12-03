@@ -1,45 +1,54 @@
 @import '@fontsource-variable/schibsted-grotesk';
 
 :root {
-  /* Stillpost: ink on paper. Patina means verified; wax means caution.
-   * The paper runs warm — this is stationery, not a dashboard. */
-  --fog: #eae7dc;
-  --sheet: #f7f5ee;
-  --ink: #1b1f3b;
-  --ink-soft: #2b3058;
-  --graphite: #6a675c;
-  --rule: #d8d4c6;
+  /* Stillpost on Catppuccin: Latte in the light, Mocha in the dark.
+   * Surfaces: the canvas is Mantle, panels sit on Base, and Surface 0-2
+   * carry borders and received letters. Accents: Blue acts as primary,
+   * Lavender draws focus, Green means verified, Red means caution.
+   * (Palette: https://catppuccin.com/palette/)
+   */
+  --fog: #e6e9ef;          /* Mantle — the canvas */
+  --sheet: #eff1f5;        /* Base — panels, dialogs, the composer */
+  --crust: #dce0e8;        /* Crust — the deepest inset */
+  --ink: #4c4f69;          /* Text */
+  --ink-soft: #5c5f77;     /* Subtext 1 */
+  --graphite: #6c6f85;     /* Subtext 0 — muted copy */
+  --rule: #ccd0da;         /* Surface 0 — hairline borders */
   /* Received letters: a surface one step off the conversation pane. */
-  --bubble: #e7e4d9;
-  --rule-strong: #b9b4a2;
-  --patina: #2e7a68;
-  --patina-wash: #dcebe5;
-  --wax: #a3243b;
-  --wax-wash: #f3e1e3;
-  --on-ink: #f2f3ee;
-  --focus: #3d5a8a;
+  --bubble: #ccd0da;       /* Surface 0 */
+  --rule-strong: #bcc0cc;  /* Surface 1 */
+  --surface2: #acb0be;     /* Surface 2 — strong lines, disabled text */
+  --patina: #40a02b;       /* Green — verified, success */
+  --patina-wash: rgb(64 160 43 / 0.12);
+  --wax: #d20f39;          /* Red — destructive, warnings */
+  --wax-wash: rgb(208 15 57 / 0.10);
+  --accent: #1e66f5;       /* Blue — primary actions, links */
+  --accent-wash: rgb(30 102 245 / 0.10);
+  --on-accent: #eff1f5;    /* Base, on accent fills */
+  --on-ink: #eff1f5;
+  --focus: #7287fd;        /* Lavender — focus rings, active borders */
   /* Airmail edging: the par-avion stripe, red and blue on paper. Used once,
    * on the composer's top edge — the flap of the envelope being written. */
   --airmail: repeating-linear-gradient(
     -45deg,
-    #a3243b 0 7px,
-    #f7f5ee 7px 10px,
-    #3d5a8a 10px 17px,
-    #f7f5ee 17px 20px
+    #d20f39 0 7px,
+    #eff1f5 7px 10px,
+    #1e66f5 10px 17px,
+    #eff1f5 17px 20px
   );
 
   /* Postmark inks (identity colours), tuned per theme. */
-  --pm-0: #1b1f3b;
-  --pm-1: #2e7a68;
-  --pm-2: #a3243b;
-  --pm-3: #3d5a8a;
-  --pm-4: #7a5c1e;
-  --pm-5: #5a3d7a;
+  --pm-0: #1e66f5;
+  --pm-1: #179299;
+  --pm-2: #d20f39;
+  --pm-3: #209fb5;
+  --pm-4: #df8e1d;
+  --pm-5: #8839ef;
 
   --font: 'Schibsted Grotesk Variable', system-ui, sans-serif;
   --mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
-  --code-bg: #f2f0e7;
-  --code-ink: #1b1f3b;
+  --code-bg: #e6e9ef;
+  --code-ink: #4c4f69;
   /* Type scale (ratio ~1.25, base 15px) */
   --t-xs: 0.75rem;
   --t-sm: 0.8125rem;
@@ -49,8 +58,10 @@
   --t-xl: 2rem;
   --t-display: clamp(2.25rem, 5vw, 3.5rem);
 
-  --radius-s: 6px;
-  --radius-m: 14px;
+  --radius-s: 8px;
+  --radius-m: 12px;
+  --shadow-pop: 0 4px 16px rgb(76 79 105 / 0.10), 0 1px 3px rgb(76 79 105 / 0.08);
+  --shadow-lift: 0 12px 40px rgb(76 79 105 / 0.16), 0 2px 6px rgb(76 79 105 / 0.08);
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
 
   color-scheme: light;
@@ -59,8 +70,6 @@
   line-height: 1.5;
   color: var(--ink);
   background-color: var(--fog);
-  /* Paper grain: barely there, but it stops the surfaces reading as plastic. */
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.42 0 0 0 0 0.40 0 0 0 0 0.34 0 0 0 0.05 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -68,38 +77,44 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    /* The post office at night. */
-    --fog: #12152a;
-    --sheet: #191d36;
-    --ink: #e4e6ee;
-    --ink-soft: #c9cde0;
-    --graphite: #959bb2;
-    --rule: #2a2f4d;
-    --bubble: #272c4c;
-    --rule-strong: #3a4066;
-    --patina: #5cb59f;
-    --patina-wash: #1a3530;
-    --wax: #e0687c;
-    --wax-wash: #3a1d27;
-    --on-ink: #12152a;
-    --focus: #8aa8e0;
-    --pm-0: #cfd3f2;
-    --pm-1: #66c2ab;
-    --pm-2: #ec7b8e;
-    --pm-3: #93b2ec;
-    --pm-4: #dbb466;
-    --pm-5: #bea0ea;
-    --code-bg: #0f1226;
-    --code-ink: #e4e6ee;
-    /* At night the paper goes navy; the stripe keeps its colours but
-     * brightened so it still reads as airmail. */
+    /* Mocha: the original Catppuccin dark — cozy, colour-rich. */
+    --fog: #181825;          /* Mantle */
+    --sheet: #1e1e2e;        /* Base */
+    --crust: #11111b;        /* Crust */
+    --ink: #cdd6f4;          /* Text */
+    --ink-soft: #bac2de;     /* Subtext 1 */
+    --graphite: #a6adc8;     /* Subtext 0 */
+    --rule: #313244;         /* Surface 0 */
+    --bubble: #313244;       /* Surface 0 */
+    --rule-strong: #45475a;  /* Surface 1 */
+    --surface2: #585b70;     /* Surface 2 */
+    --patina: #a6e3a1;       /* Green */
+    --patina-wash: rgb(166 227 161 / 0.12);
+    --wax: #f38ba8;          /* Red */
+    --wax-wash: rgb(243 136 168 / 0.12);
+    --accent: #89b4fa;       /* Blue */
+    --accent-wash: rgb(137 180 250 / 0.12);
+    --on-accent: #11111b;    /* Crust, on accent fills */
+    --on-ink: #11111b;
+    --focus: #b4befe;        /* Lavender */
+    --pm-0: #89b4fa;
+    --pm-1: #94e2d5;
+    --pm-2: #f38ba8;
+    --pm-3: #74c7ec;
+    --pm-4: #f9e2af;
+    --pm-5: #cba6f7;
+    --code-bg: #11111b;
+    --code-ink: #cdd6f4;
+    /* At night the stripe keeps its colours, brightened for the dark base. */
     --airmail: repeating-linear-gradient(
       -45deg,
-      #e0687c 0 7px,
-      #191d36 7px 10px,
-      #93b2ec 10px 17px,
-      #191d36 17px 20px
+      #f38ba8 0 7px,
+      #1e1e2e 7px 10px,
+      #89b4fa 10px 17px,
+      #1e1e2e 17px 20px
     );
+    --shadow-pop: 0 4px 16px rgb(0 0 0 / 0.32), 0 1px 3px rgb(0 0 0 / 0.24);
+    --shadow-lift: 0 12px 40px rgb(0 0 0 / 0.48), 0 2px 6px rgb(0 0 0 / 0.28);
     color-scheme: dark;
   }
 }
@@ -144,7 +159,7 @@ textarea {
   letter-spacing: 0.02em;
 }
 
-/* Buttons: one primary voice (ink), one quiet voice (text). */
+/* Buttons: one primary voice (accent), one quiet voice (bordered). */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -153,47 +168,61 @@ textarea {
   min-height: 2.5rem;
   padding: 0 1.1rem;
   border: 1px solid transparent;
-  border-radius: 999px;
-  background: var(--ink);
-  color: var(--on-ink);
+  border-radius: var(--radius-s);
+  background: var(--accent);
+  color: var(--on-accent);
   font-weight: 600;
   font-size: var(--t-base);
   cursor: pointer;
-  transition: background 120ms var(--ease), opacity 120ms;
+  transition: background 120ms var(--ease), opacity 120ms, box-shadow 120ms var(--ease);
 }
 .btn:hover {
-  background: var(--ink-soft);
+  background: color-mix(in srgb, var(--accent) 88%, var(--ink));
+}
+.btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 .btn:disabled {
   opacity: 0.45;
   cursor: default;
 }
 .btn.quiet {
-  background: transparent;
+  background: var(--sheet);
   color: var(--ink);
   border-color: var(--rule-strong);
 }
 .btn.quiet:hover {
-  background: var(--sheet);
+  background: color-mix(in srgb, var(--rule) 40%, var(--sheet));
 }
 .btn.patina {
   background: var(--patina);
-  color: #fff;
+  color: var(--on-accent);
 }
 .btn.danger {
   background: transparent;
   color: var(--wax);
   border-color: color-mix(in srgb, var(--wax) 40%, transparent);
 }
+.btn.danger:hover {
+  background: var(--wax-wash);
+}
 
 .field {
   width: 100%;
   min-height: 2.75rem;
   padding: 0 0.9rem;
-  border: 1px solid var(--rule-strong);
+  border: 1px solid var(--rule);
   border-radius: var(--radius-s);
   background: var(--sheet);
+  color: var(--ink);
   font-size: var(--t-md);
+  transition: border-color 120ms var(--ease), box-shadow 120ms var(--ease);
+}
+.field:focus {
+  outline: none;
+  border-color: var(--focus);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 25%, transparent);
 }
 .field::placeholder {
   color: var(--graphite);
@@ -218,18 +247,20 @@ textarea {
 }
 
 dialog {
-  border: none;
+  border: 1px solid var(--rule);
   padding: 0;
   border-radius: var(--radius-m);
   background: var(--sheet);
   color: var(--ink);
+  box-shadow: var(--shadow-lift);
   max-width: min(34rem, calc(100vw - 2rem));
   width: 100%;
   max-height: min(42rem, calc(100dvh - 4rem));
   overflow-y: auto;
 }
 dialog::backdrop {
-  background: color-mix(in srgb, var(--ink) 35%, transparent);
+  background: color-mix(in srgb, var(--crust) 60%, transparent);
+  backdrop-filter: blur(2px);
 }
 
 @media (prefers-reduced-motion: reduce) {
