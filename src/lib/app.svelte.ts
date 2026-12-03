@@ -1970,6 +1970,19 @@ function inLane<T>(relayId: string, job: () => Promise<T>): Promise<T> {
 }
 
 /** Verifies, stores, then acknowledges a batch of queued envelopes. */
+/** Reconciles the local prekey pool against the relay's own count. Every
+ * delivery consumes one one-time prekey invisibly to this device; a client
+ * that only trusts its local count never replenishes, drains to zero, and
+ * becomes unreachable. The relay reports what is left (label 1, additive);
+ * the oldest local entries are the consumed ones (the relay reserves in
+ * creation order), so trim from the front and let the low-water check do
+ * the rest. */
+function reconcilePool(relay: Relay, left: number | undefined) {
+  const acct = relay.account
+  if (!acct || typeof left !== 'number' || left >= acct.prekeys.length) return
+  acct.prekeys.splice(0, acct.prekeys.length - left)
+}
+
 async function handleItems(relay: Relay, id: Identity, items: FetchItem[]) {
   if (!relay.account || items.length === 0) return
   const acks: string[] = []
@@ -2355,8 +2368,9 @@ export async function syncRelay(relay: Relay) {
   try {
     await inLane(relay.id, async () => {
       const id = await identity()
-      const { items } = await control<{ items: FetchItem[] }>(id, relay.info, relay.url, Op.fetch, { max: 50 })
-      await handleItems(relay, id, items)
+      const res = await control<{ items: FetchItem[]; prekeys_left?: number }>(id, relay.info, relay.url, Op.fetch, { max: 50 })
+      reconcilePool(relay, res.prekeys_left)
+      await handleItems(relay, id, res.items)
       await replenish(relay, id)
       void reconcilePrekeys(relay, id)
     })
@@ -2474,7 +2488,7 @@ function connectStream(relay: Relay) {
   ws.onmessage = (ev) =>
     void inLane(relay.id, async () => {
       const id = await identity()
-      const out = await core<{ status: number; status_name: string; body: { items: FetchItem[] } }>('control_response', {
+      const out = await core<{ status: number; status_name: string; body: { items: FetchItem[]; prekeys_left?: number } }>('control_response', {
         identity: id,
         relay: relay.info,
         op: Op.subscribe,
@@ -2489,6 +2503,7 @@ function connectStream(relay: Relay) {
       backoff.delete(relay.id)
       relay.syncError = undefined
       relay.lastSync = now()
+      reconcilePool(relay, out.body.prekeys_left)
       await handleItems(relay, id, out.body.items)
       void replenish(relay, id)
     }).catch(() => ws.close())
@@ -2565,8 +2580,13 @@ async function rejectedId(envelopeHex: string): Promise<string | null> {
 async function replenish(relay: Relay, id: Identity, force = false) {
   const acct = relay.account!
   acct.prekeys = acct.prekeys.filter((p) => p.expires_at > now())
+  // A forced run answers "the relay says this device has no usable prekey"
+  // - a claim that contradicts the local count by definition. Trust the
+  // relay: generate a full pool no matter what the local count claims,
+  // otherwise 100 - 100 = 0 records upload and nothing is healed.
+  const want = force ? PREKEY_TARGET : Math.max(0, PREKEY_TARGET - acct.prekeys.length)
   if (!force && acct.prekeys.length >= PREKEY_LOW_WATER) return
-  const { keep, records } = await makePrekeys(id, PREKEY_TARGET - acct.prekeys.length)
+  const { keep, records } = await makePrekeys(id, want)
   // Save private halves before publishing public ones.
   acct.prekeys.push(...keep)
   await persist()
