@@ -41,11 +41,17 @@ import { formatSize } from './attachments'
   let toBusy = $state(false)
   let copied = $state(false)
   let confirmErase = $state(false)
-  // Image compression preference: off by default (opt-in), stored per device.
+  // Compression preference: off by default (opt-in), stored per device.
+  // The format applies to generic files; photos always re-encode to WebP.
   let shrinkPhotos = $state(typeof localStorage !== 'undefined' && localStorage.getItem('sp-compress') === 'on')
   function setShrinkPhotos(on: boolean) {
     shrinkPhotos = on
     try { localStorage.setItem('sp-compress', on ? 'on' : 'off') } catch { /* private mode: per-file choice still works */ }
+  }
+  let compFormat = $state(typeof localStorage !== 'undefined' && localStorage.getItem('sp-comp-format') || 'auto')
+  function setCompFormat(v: string) {
+    compFormat = v
+    try { localStorage.setItem('sp-comp-format', v) } catch { /* private mode */ }
   }
   // Encrypted backup: one passphrase protects the exported vault; import
   // replaces everything on this device after a deliberate confirmation.
@@ -597,9 +603,20 @@ import { formatSize } from './attachments'
             <h3 class="set-title">Preferences</h3>
             <label class="pref">
               <input type="checkbox" checked={shrinkPhotos} onchange={(e) => setShrinkPhotos(e.currentTarget.checked)} />
-              <span>Shrink photos before sending</span>
+              <span>Compress files before sending</span>
             </label>
-            <p class="muted small">Photos are downscaled and re-encoded on this device before upload, typically 3-10× smaller. Screenshots and small images pass through untouched. You can still choose per photo in the composer.</p>
+            {#if shrinkPhotos}
+              <label class="pref-format">
+                <span class="label">Format</span>
+                <select class="field" bind:value={compFormat} onchange={(e) => setCompFormat(e.currentTarget.value)}>
+                  <option value="auto">Auto — smallest of the candidates</option>
+                  <option value="gzip">gzip — fastest, widely compatible</option>
+                  <option value="deflate">deflate — zlib stream</option>
+                  <option value="deflate-raw">deflate-raw — no wrapper, often smallest</option>
+                </select>
+              </label>
+            {/if}
+            <p class="muted small">Photos are downscaled and re-encoded on this device, typically 3-10× smaller. Other documents are compressed in the chosen format when that gains anything - text and source shrink hard; media and already-compressed files pass through untouched. You can still choose per file in the composer.</p>
           {:else if cat === 'blocked'}
             <h3 class="set-title">Blocked</h3>
             {@const blocked = Object.values(app.vault.contacts).filter((c) => c.blockedAt)}
@@ -1184,7 +1201,17 @@ import { formatSize } from './attachments'
     color: var(--ink);
     background: var(--patina-wash);
   }
-    .pref {
+    .pref-format {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+  }
+  .pref-format .field {
+    width: auto;
+    min-width: 0;
+    flex: 1;
+  }
+  .pref {
     display: flex;
     gap: 0.55rem;
     align-items: center;

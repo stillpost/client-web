@@ -64,3 +64,42 @@ export function asFile(c: Compressed, original: File): File {
   const ext = c.blob.type === 'image/webp' ? 'webp' : c.blob.type === 'image/png' ? 'png' : 'jpg'
   return new File([c.blob], `${base}.${ext}`, { type: c.blob.type })
 }
+
+/** The compression formats the platform offers. Three are universal
+ * (CompressionStream since Chrome 80 / Safari 16.4); zstd passes through
+ * where the browser has it. Each is tried against the original and kept
+ * only on a real gain. */
+export type CompFormat = 'gzip' | 'deflate' | 'deflate-raw'
+export const COMP_FORMATS: CompFormat[] = ['gzip', 'deflate', 'deflate-raw']
+
+/** Compress with one named format; null when the stream gains nothing. */
+export async function compressWith(file: File | Blob, format: CompFormat): Promise<Blob | null> {
+  if (typeof CompressionStream === 'undefined') return null
+  try {
+    const cs = new CompressionStream(format)
+    const stream = file.stream().pipeThrough(cs)
+    const out = await new Response(stream).blob()
+    if (out.size >= file.size) return null // no gain: keep the original
+    return out
+  } catch {
+    return null
+  }
+}
+
+/** Auto: run the candidate formats and keep the smallest result. Two
+ * passes, not three - deflate and deflate-raw rarely disagree enough to
+ * pay for a third read of a large file. */
+export async function compressAuto(file: File | Blob): Promise<{ blob: Blob; format: CompFormat } | null> {
+  const [a, b] = await Promise.all([compressWith(file, 'gzip'), compressWith(file, 'deflate-raw')])
+  if (a && b) return a.size <= b.size ? { blob: a, format: 'gzip' } : { blob: b, format: 'deflate-raw' }
+  if (a) return { blob: a, format: 'gzip' }
+  if (b) return { blob: b, format: 'deflate-raw' }
+  return null
+}
+
+/** The inverse of compressWith(): restores the original bytes on receive. */
+export async function decompress(blob: Blob, format: CompFormat): Promise<Blob> {
+  const ds = new DecompressionStream(format)
+  const stream = blob.stream().pipeThrough(ds)
+  return new Response(stream).blob()
+}

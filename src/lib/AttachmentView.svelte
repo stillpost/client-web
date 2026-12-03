@@ -140,9 +140,13 @@
       <span class="fmeta tabular">{busy ? `${busyLabel} · ${pct}%` : formatSize(m.size)}</span>
     </span>
     {#if url}
-      <a class="btn quiet small" href={url} download={m.name}>Save</a>
+      <a class="dl-icon" href={url} download={m.name} aria-label="Save {m.name}" title="Save">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 4v10m0 0l-4-4m4 4l4-4M5 19h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>
+      </a>
     {:else if !busy}
-      <button class="btn quiet small" onclick={get}>Fetch</button>
+      <button class="dl-icon" onclick={get} aria-label="Fetch {m.name}, {formatSize(m.size)}" title="Fetch">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 4v10m0 0l-4-4m4 4l4-4M5 19h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /><path d="M12 4v6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" opacity="0.45" /></svg>
+      </button>
     {/if}
   </div>
 {/if}
@@ -346,6 +350,38 @@
   .fmeta {
     font-size: var(--t-xs);
     opacity: 0.75;
+  }
+  /* The fetch/save affordance is an icon, not a labelled button: the file
+     row is already self-describing. Fetch (hollow arrow) invites; save
+     (solid arrow, filled disc) completes. Both are 2.4rem targets. */
+  .dl-icon {
+    flex: none;
+    width: 2.4rem;
+    height: 2.4rem;
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--rule-strong);
+    border-radius: 999px;
+    background: none;
+    color: inherit;
+    cursor: pointer;
+    transition: background 120ms var(--ease), border-color 120ms var(--ease), transform 120ms var(--ease);
+  }
+  .dl-icon:hover {
+    background: var(--accent-wash);
+    border-color: var(--accent);
+    color: var(--accent);
+    transform: translateY(1px);
+  }
+  a.dl-icon {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+  a.dl-icon:hover {
+    background: var(--accent);
+    color: #fff;
+    filter: brightness(1.08);
   }
   .small {
     min-height: 2rem;
