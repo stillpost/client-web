@@ -105,3 +105,26 @@
     </div>
   {/if}
 </dialog>
+
+<style>
+  .icon-btn {
+    flex: none;
+    width: 2.4rem;
+    height: 2.4rem;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    border: none;
+    background: none;
+    color: var(--graphite);
+    cursor: pointer;
+  }
+  .icon-btn:hover:not(:disabled) {
+    color: var(--ink);
+    background: var(--patina-wash);
+  }
+  .icon-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+</style>

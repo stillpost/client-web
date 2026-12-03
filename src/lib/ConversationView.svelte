@@ -831,9 +831,13 @@
     border-bottom-left-radius: 5px;
   }
   .me .bubble {
-    background: var(--ink);
-    color: var(--on-ink);
+    background: var(--accent);
+    color: var(--on-accent);
     border-bottom-right-radius: 5px;
+  }
+  .me .time {
+    color: var(--on-accent);
+    opacity: 0.8;
   }
   .pending .bubble {
     opacity: 0.6;
