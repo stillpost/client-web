@@ -1996,6 +1996,14 @@ async function handleItems(relay: Relay, id: Identity, items: FetchItem[]) {
     try {
       const kind = await core<string>('envelope_class', { envelope: item.envelope })
       if (kind === 'call_signal') {
+        // A blocked account must not ring this device either. The
+        // envelope's sender fields are authenticated metadata, so the
+        // check is on the same identity the letter path would see.
+        const blocker = Object.values(app.vault.contacts).find((c) => c.blockedAt && c.rootSpki === item.sender_root_spki)
+        if (blocker) {
+          acks.push((await rejectedId(item.envelope)) as string)
+          continue
+        }
         await receiveCallSignal(relay, item)
         acks.push((await rejectedId(item.envelope)) as string)
         continue
@@ -2044,6 +2052,13 @@ async function handleItems(relay: Relay, id: Identity, items: FetchItem[]) {
         continue
       }
       const contact = upsertContact(relay, msg.sender_account_id, item.sender_root_spki, item.sender_username)
+      if (contact.blockedAt) {
+        // Blocked: acknowledge so the relay's queue drains, but decrypt
+        // nothing into view - no letters, no receipts, no typing, no
+        // reactions. The sender sees normal delivery; silence is the block.
+        acks.push(msg.message_id)
+        continue
+      }
       await ingestProfile(relay, contact, item.sender_profile)
       if (msg.content_type === CT_TYPING) {
         // Ephemeral by design: nothing stored, the timestamp ages out.

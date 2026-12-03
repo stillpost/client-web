@@ -93,6 +93,9 @@ export interface Contact {
   verifiedAt?: number
   /** Note-to-self: this contact is the account's own key holder. */
   self?: boolean
+  /** Unix time the account blocked this contact. Their letters are
+   * acknowledged and dropped on arrival - never decrypted into view. */
+  blockedAt?: number
   /** Relay-scoped addresses: relay id -> username */
   addresses: Record<string, string>
   /** Set when an address we knew now resolves to a different account. */
