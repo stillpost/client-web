@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { app, relayById, addressOf, contactName, strangerName, profileOf, memberName, startConversation, createGroup, markRead, eraseEverything, removeRelay, pushState, pushEnable, pushDisable, deleteConversation, type PushState } from './app.svelte'
+  import { app, relayById, addressOf, contactName, strangerName, profileOf, memberName, startConversation, createGroup, markRead, eraseEverything, removeRelay, pushState, pushEnable, pushDisable, deleteConversation, identity, type PushState } from './app.svelte'
+  import { createPack, uploadPack, deletePack } from './packs.svelte'
   import ContextMenu from './ContextMenu.svelte'
   import { APP_VERSION } from './version'
   import Postmark from './Postmark.svelte'
@@ -38,6 +39,33 @@
   let confirmErase = $state(false)
   let push = $state<PushState>('unsupported')
   let pushBusy = $state(false)
+
+  // Pack creation: pick images, name it, upload every item to the relay.
+  let packName = $state('')
+  let packRole = $state<'sticker' | 'emoji'>('sticker')
+  let packFiles = $state<HTMLInputElement>()
+  let packPicked = $state<File[]>([])
+  let packBusy = $state(false)
+  let packError = $state('')
+  async function makePack() {
+    if (!relay || packBusy || !packPicked.length) return
+    packBusy = true
+    packError = ''
+    try {
+      const pack = await createPack(packName, packPicked, packRole)
+      if (!pack) {
+        packError = 'No usable images — stickers stay under 512 KB, emoji under 64 KB.'
+      } else {
+        await uploadPack(await identity(), relay, pack)
+        packName = ''
+        packPicked = []
+      }
+    } catch (e) {
+      packError = e instanceof Error ? e.message : String(e)
+    } finally {
+      packBusy = false
+    }
+  }
   let pushError = $state('')
 
   const relay = $derived(relayById(app.selectedRelay))
@@ -372,6 +400,30 @@
           <p class="label">Devices</p>
           <button class="btn quiet" onclick={openAddDevice}>Add a device…</button>
           <p class="muted small">Pair another phone or computer with this account. The account keys travel to it end-to-end; the relay can't read them.</p>
+        </div>
+        <div>
+          <p class="label">Sticker packs</p>
+          {#if app.vault.packs.length}
+            {#each app.vault.packs as pack (pack.id)}
+              <div class="pack-row">
+                <span>{pack.name} <span class="muted small">· {pack.items.length} item{pack.items.length === 1 ? '' : 's'}</span></span>
+                <button class="btn quiet small-btn" onclick={() => deletePack(pack.id)}>Delete</button>
+              </div>
+            {/each}
+          {:else}
+            <p class="muted small">No packs yet. A pack is a set of stickers or custom emoji you share through letters; the images ride the same encrypted attachment path as everything else.</p>
+          {/if}
+          <form class="pack-form" onsubmit={(e) => { e.preventDefault(); void makePack() }}>
+            <input class="field" bind:value={packName} placeholder="Pack name" maxlength="24" />
+            <select class="field" bind:value={packRole}>
+              <option value="sticker">Stickers</option>
+              <option value="emoji">Emoji</option>
+            </select>
+            <input class="visually-hidden" type="file" accept="image/*" multiple bind:this={packFiles} onchange={(e) => { packPicked = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = '' }} />
+            <button type="button" class="btn quiet" onclick={() => packFiles?.click()}>{packPicked.length ? `${packPicked.length} image${packPicked.length === 1 ? '' : 's'}` : 'Choose images'}</button>
+            <button class="btn" disabled={!packName.trim() || !packPicked.length || packBusy}>{packBusy ? 'Uploading…' : 'Create pack'}</button>
+          </form>
+          {#if packError}<p class="error" role="alert">{packError}</p>{/if}
         </div>
         <div>
           <p class="label">Notifications</p>

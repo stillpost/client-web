@@ -202,6 +202,8 @@
                 {/if}
                 {#if m.retracted}
                   <div class="bubble retracted">Letter withdrawn</div>
+                {:else if m.packShare}
+                  <div class="bubble pack-note">Shared the pack <b>{m.packShare.name}</b> <span class="muted">({m.packShare.count} item{m.packShare.count === 1 ? '' : 's'})</span> — added to your stickers.</div>
                 {:else if m.text || !m.attachment}
                   <div class="bubble md">
                     {@html renderMarkdown(m.text)}
@@ -254,7 +256,7 @@
       </ol>
     {/each}
   </div>
-  <Composer placeholder="Write a letter" reply={reply ? { name: reply.from === 'me' ? 'You' : contactName(contact, conv.relayId), text: reply.text } : null} onCancelReply={() => (reply = null)} edit={editing ? { name: 'You', text: editing.text } : null} onCancelEdit={() => (editing = null)} onText={(t) => { if (editing) { void sendEdit(conv.id, editing.id, t); editing = null } else { void send(conv.id, t, reply?.id); reply = null } }} onFiles={sendFiles} onVoice={(b) => sendFile(conv.id, b, { name: 'Voice note', voice: true })} onTyping={() => sendTyping(conv.id)} />
+  <Composer convId={conv.id} placeholder="Write a letter" reply={reply ? { name: reply.from === 'me' ? 'You' : contactName(contact, conv.relayId), text: reply.text } : null} onCancelReply={() => (reply = null)} edit={editing ? { name: 'You', text: editing.text } : null} onCancelEdit={() => (editing = null)} onText={(t) => { if (editing) { void sendEdit(conv.id, editing.id, t); editing = null } else { void send(conv.id, t, reply?.id); reply = null } }} onFiles={sendFiles} onVoice={(b) => sendFile(conv.id, b, { name: 'Voice note', voice: true })} onTyping={() => sendTyping(conv.id)} />
 </div>
 
 {#if menuOpen && menu}

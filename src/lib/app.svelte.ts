@@ -1743,6 +1743,10 @@ function remoteAttachment(a: Record<string, any> | null): AttachmentRef | undefi
 
 async function uploadFor(id: Identity, relay: Relay, a: AttachmentRef) {
   if (a.uploaded?.[relay.id] === a.manifest.chunk_count) return
+  // A location for this relay means the ciphertext is already sitting there
+  // (we uploaded it earlier, or received it from someone who did) — re-uploading
+  // would need the plaintext, which a forwarding device may never have had.
+  if (a.locations.some((l) => l.server_id === relay.id)) return
   a.status = 'uploading'
   try {
     await att.upload(id, relay, a, (f) => (a.progress = f))

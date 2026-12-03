@@ -3,6 +3,9 @@
   // Files are staged with an optional caption before anything is sent.
   import { formatSize } from './attachments'
   import { browserDsp, cleanVoice } from './voice'
+  import { app, sendSticker, sharePackTo } from './app.svelte'
+  import { itemUrl } from './packs.svelte'
+  const stickerUrl = itemUrl
 
   let {
     placeholder,
@@ -15,6 +18,7 @@
     onTyping,
     edit,
     onCancelEdit,
+    convId,
   }: {
     placeholder: string
     onText: (text: string) => void
@@ -26,6 +30,7 @@
     onTyping?: () => void
     edit?: { name: string; text: string } | null
     onCancelEdit?: () => void
+    convId?: string
   } = $props()
 
   let draft = $state('')
@@ -34,6 +39,12 @@
   let staged = $state<{ file: File; url?: string }[]>([])
   let picker = $state<HTMLInputElement>()
   let dragging = $state(false)
+
+  // Pack picker: stickers send as attachment letters, emoji insert shortcodes.
+  let showPacks = $state(false)
+  function insertShortcode(name: string) {
+    draft = (draft ? draft.replace(/\s*$/, '') + ' ' : '') + `:${name}: `
+  }
 
   // Voice recording.
   let rec = $state<MediaRecorder | null>(null)
@@ -168,6 +179,41 @@
         <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M20 11.5l-7.8 7.8a5 5 0 01-7.1-7.1l8.5-8.5a3.3 3.3 0 014.7 4.7l-8.5 8.5a1.7 1.7 0 01-2.4-2.4l7.8-7.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg>
       </button>
       <input bind:this={picker} type="file" multiple class="visually-hidden" tabindex="-1" aria-hidden="true" onchange={(e) => { if (e.currentTarget.files) addFiles(e.currentTarget.files); e.currentTarget.value = '' }} />
+      {#if convId}
+        <div class="pack-wrap">
+          <button type="button" class="icon" onclick={() => (showPacks = !showPacks)} aria-label="Stickers and emoji" title="Stickers and emoji" aria-expanded={showPacks} {disabled}>
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.7" /><path d="M8.5 10h.01M15.5 10h.01M8.5 14.5s1.2 1.8 3.5 1.8 3.5-1.8 3.5-1.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg>
+          </button>
+          {#if showPacks}
+            <div class="pack-pop" role="dialog" aria-label="Packs">
+              {#if !app.vault.packs.length}
+                <p class="muted small">No packs yet. Add them under Settings → Sticker packs, or ask a contact to share one.</p>
+              {/if}
+              {#each app.vault.packs as pack (pack.id)}
+                <div class="pack-block">
+                  <div class="pack-head">
+                    <span class="pack-name">{pack.name}</span>
+                    <button type="button" class="btn quiet small-btn" onclick={() => { void sharePackTo(convId, pack.id); showPacks = false }}>Share</button>
+                  </div>
+                  <div class="pack-grid">
+                    {#each pack.items as item (item.name + item.manifest.digest)}
+                      {#if item.role === 'sticker'}
+                        <button type="button" class="pack-item" title="Send sticker" onclick={() => { void sendSticker(convId, pack.id, item.name); showPacks = false }}>
+                          <img src={stickerUrl(item)} alt={item.name} loading="lazy" />
+                        </button>
+                      {:else}
+                        <button type="button" class="pack-item emoji-pick" title="Insert :{item.name}:" onclick={() => insertShortcode(item.name)}>
+                          <img src={stickerUrl(item)} alt={item.name} loading="lazy" />
+                        </button>
+                      {/if}
+                    {/each}
+                  </div>
+                </div>
+              {/each}
+            </div>
+          {/if}
+        </div>
+      {/if}
       <label class="visually-hidden" for="draft">Letter</label>
       <textarea id="draft" name="draft" bind:value={draft} onkeydown={onKey} onpaste={onPaste} oninput={onTyping} rows="1" placeholder={staged.length ? 'Add a caption' : placeholder} {disabled}></textarea>
       {#if draft.trim() || staged.length}

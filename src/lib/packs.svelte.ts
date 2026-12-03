@@ -140,10 +140,10 @@ function findEmoji(name: string): PackItem | undefined {
   return undefined
 }
 
-/** Object URL for an emoji shortcode, or undefined while loading. */
-export function emojiUrl(name: string): string | undefined {
-  const item = findEmoji(name)
-  if (!item) return undefined
+/** Object URL for a pack item's plaintext, or undefined while loading.
+ * One shared cache keyed by digest; emoji lookups and picker thumbnails
+ * both come through here. */
+export function itemUrl(item: PackItem): string | undefined {
   const key = item.manifest.digest as string
   const hit = emojiUrls.get(key)
   if (hit) return hit
@@ -161,3 +161,15 @@ export function emojiUrl(name: string): string | undefined {
   })()
   return undefined
 }
+
+/** Object URL for an emoji shortcode, or undefined while loading. */
+export function emojiUrl(name: string): string | undefined {
+  const item = findEmoji(name)
+  if (!item) return undefined
+  return itemUrl(item)
+}
+
+// Wire the markdown renderer's emoji resolver to the installed packs. Lives
+// here rather than in markdown.ts so the renderer stays free of app state.
+import { setEmojiSource } from './markdown'
+setEmojiSource(emojiUrl, () => emojiState.rev)
