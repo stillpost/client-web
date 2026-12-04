@@ -10,7 +10,7 @@
   import AttachmentView from './AttachmentView.svelte'
   import Gallery from './Gallery.svelte'
   import { renderMarkdown, onMarkdownClick } from './markdown'
-  import { renderSVG } from 'uqr'
+  import { qrWithMark } from './qr'
   import { dayLabel, formatTime, formatWhen } from './time'
   import { now } from './core'
 
@@ -536,7 +536,7 @@
     {#if scanNote}<p class="scan-note" class:bad={scanNote.includes("don't match")} role="status">{scanNote}</p>{/if}
     <div class="qr-row">
       {#if showQr}
-        <div class="qr">{@html renderSVG(verifyLink, { pixelSize: 5, border: 2, whiteColor: '#ffffff', blackColor: '#12152a' })}</div>
+        <div class="qr">{@html qrWithMark(verifyLink, { pixelSize: 5, border: 2 })}</div>
       {/if}
       {#if scanning}
         <video class="scan-video" bind:this={scanVideo} muted playsinline></video>

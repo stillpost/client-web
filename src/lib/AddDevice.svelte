@@ -3,7 +3,7 @@
   // as a QR and typed groups, approve the requesting device, seal the account
   // root to it. The relay sees only H(secret) and opaque sealed blobs.
   import { onMount } from 'svelte'
-  import { renderSVG } from 'uqr'
+  import { qrWithMark } from './qr'
   import {
     pairingStart,
     pairingKey,
@@ -72,7 +72,7 @@
       left = 600
       const host = relay?.host ?? ''
       link = `stillpost://pair?host=${host}&code=${start.code}`
-      qr = renderSVG(link, { pixelSize: 6, border: 2, whiteColor: '#ffffff', blackColor: '#12152a' })
+      qr = qrWithMark(link, { pixelSize: 6, border: 2 })
       phase = 'waiting'
       void poll()
     } catch (e) {
