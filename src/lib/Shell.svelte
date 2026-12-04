@@ -4,7 +4,7 @@
   import { saveVault } from './vault'
   import { createPack, uploadPack, deletePack } from './packs.svelte'
   import ContextMenu from './ContextMenu.svelte'
-  import { renderSVG } from 'uqr'
+  import { qrWithMark } from './qr'
   import { APP_VERSION } from './version'
   import Postmark from './Postmark.svelte'
   import Avatar from './Avatar.svelte'
@@ -572,7 +572,7 @@ import { formatSize } from './attachments'
             <button class="mine" onclick={copyAddress}><span>{addressOf(relay)}</span><span class="copy">{copied ? 'Copied' : 'Copy'}</span></button>
             <details class="share-qr">
               <summary class="muted small">Show a QR to scan</summary>
-              <div class="qr" aria-label="Your address as a QR code">{@html renderSVG(`stillpost://${addressOf(relay)}`, { pixelSize: 4, border: 2, whiteColor: '#ffffff', blackColor: '#12152a' })}</div>
+              <div class="qr" aria-label="Your address as a QR code">{@html qrWithMark(`stillpost://${addressOf(relay)}`, { pixelSize: 4, border: 2 })}</div>
               <p class="muted small">Scanning opens Stillpost on a device that has it; the plain address works everywhere.</p>
             </details>
           {:else if cat === 'devices'}

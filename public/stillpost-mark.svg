@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Stillpost mark: a postmark. One ring, one seal, three waves.
+       Canonical vector; the raster beside it is an export. -->
+  <rect x="8" y="8" width="496" height="496" rx="112" fill="#F7F7F5"/>
+
+  <!-- cancellation waves, clipped by the card -->
+  <clipPath id="card"><rect x="8" y="8" width="496" height="496" rx="112"/></clipPath>
+  <g clip-path="url(#card)" fill="none" stroke="#232746" stroke-width="15" stroke-linecap="round">
+    <path d="M318 214 C 356 200, 392 228, 430 214 S 500 200, 522 214"/>
+    <path d="M318 256 C 356 242, 392 270, 430 256 S 500 242, 522 256"/>
+    <path d="M318 298 C 356 284, 392 312, 430 298 S 500 284, 522 298"/>
+  </g>
+
+  <!-- the seal: outer ring, inner ring, teal dot -->
+  <circle cx="188" cy="256" r="128" fill="none" stroke="#232746" stroke-width="44"/>
+  <circle cx="188" cy="256" r="88" fill="none" stroke="#7A8194" stroke-width="13"/>
+  <circle cx="188" cy="256" r="40" fill="#2E8B7A"/>
+</svg>

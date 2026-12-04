@@ -618,6 +618,24 @@ dialog.gallery {
   align-items: center;
   min-height: 0;
 }
+.qr-wrap {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+}
+.qr-wrap .qr-svg {
+  grid-area: 1 / 1;
+  line-height: 0;
+}
+.qr-wrap .qr-svg svg {
+  display: block;
+}
+.qr-wrap .qr-mark {
+  grid-area: 1 / 1;
+  background: #fff;
+  border-radius: 12%;
+  pointer-events: none;
+}
 .verify .qr {
   background: #fff;
   padding: 0.4rem;
