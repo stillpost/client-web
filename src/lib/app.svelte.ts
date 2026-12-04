@@ -841,6 +841,19 @@ async function sendReadReceipt(c: Conversation) {
 /** Sends an ephemeral one-to-one signal — typing notice or read receipt —
  * sealed to every active device of the contact. Never stored, never
  * mirrored, never retried: the next event supersedes it. */
+/** True when the core can parse this prekey's SPKI. A prekey that fails
+ * to parse cannot receive anything, and sealing to it fails the whole
+ * letter ("der: truncated header") — skip such devices everywhere. */
+async function prekeyParseable(spki: string | null | undefined): Promise<boolean> {
+  if (!spki) return false
+  try {
+    await core('fingerprint', { spki })
+    return true
+  } catch {
+    return false
+  }
+}
+
 async function signalTo(relay: Relay, contact: Contact, contentType: number, bodyHex: string, ttl: number) {
   await revisionTo(relay, contact, contentType, bodyHex, ttl, false)
 }
@@ -856,8 +869,17 @@ async function revisionTo(relay: Relay, contact: Contact, contentType: number, b
   const b = await lookup(relay, `${username}@${relay.host}`)
   if (b.account_id !== contact.accountId) return
   const convId = await core<string>('conversation_id', { a: myAccount(), b: contact.accountId })
-  const targets = b.devices.filter((d) => d.prekey_spki).map((d) => ({ account_id: b.account_id, device_id: d.device_id, prekey_spki: d.prekey_spki, server_id: relay.id }))
-  if (includeSiblings) for (const d of await siblings(relay, id)) targets.push({ account_id: id.account_id, device_id: d.device_id, prekey_spki: d.prekey_spki, server_id: relay.id })
+  const targets: { account_id: string; device_id: string; prekey_spki: string; server_id: string }[] = []
+  for (const d of b.devices) {
+    if (await prekeyParseable(d.prekey_spki) && d.prekey_spki) {
+      targets.push({ account_id: b.account_id, device_id: d.device_id, prekey_spki: d.prekey_spki, server_id: relay.id })
+    }
+  }
+  if (includeSiblings) {
+    for (const d of await siblings(relay, id)) {
+      if (await prekeyParseable(d.prekey_spki) && d.prekey_spki) targets.push({ account_id: id.account_id, device_id: d.device_id, prekey_spki: d.prekey_spki, server_id: relay.id })
+    }
+  }
   const envelopes: string[] = []
   for (const to of targets) {
     const sealed = await core<{ envelope: string }>('seal_extension', {
@@ -1317,7 +1339,21 @@ async function deliver(relay: Relay, contact: Contact, m: Message) {
     // instead of silently "succeeding" and dropping it on the floor.
     const selfSend = b.account_id === id.account_id
     const others = b.devices.filter((d) => d.device_id !== id.device_id)
-    const ready = others.filter((d) => d.prekey_spki)
+    // A prekey the core cannot parse cannot receive anything; sealing to
+    // it would fail the whole letter (the "der: truncated header"
+    // devices left behind by re-join churn). Skip them like empty ones.
+    const parseable = await Promise.all(
+      others.map(async (d) => {
+        if (!d.prekey_spki) return false
+        try {
+          await core('fingerprint', { spki: d.prekey_spki })
+          return true
+        } catch {
+          return false
+        }
+      }),
+    )
+    const ready = others.filter((_, i) => parseable[i])
     if (ready.length === 0 && !(selfSend && others.length === 0)) {
       throw new RelayError(
         'PREKEYS_EXHAUSTED',
@@ -1450,7 +1486,8 @@ async function sendPairwise(g: Group, member: GroupMember, contentType: number, 
   void ingestProfile(relay, contact, b.profile)
   g.devices[member.account_id] = b.devices.map((d) => d.device_id)
   const envelopes: string[] = []
-  for (const d of b.devices.filter((d) => d.prekey_spki)) {
+  for (const d of b.devices) {
+    if (!(await prekeyParseable(d.prekey_spki)) || !d.prekey_spki) continue
     const sealed = await core<{ envelope: string }>('seal_extension', {
       identity: id,
       to: { account_id: b.account_id, device_id: d.device_id, prekey_spki: d.prekey_spki, server_id: relay.id },
