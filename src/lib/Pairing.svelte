@@ -2,7 +2,7 @@
   // New-device pairing (§18.3): this browser has no account yet and takes one
   // over from an existing device through a code the relay can only hash.
   import { onMount, untrack } from 'svelte'
-  import { pairingProbe, pairingStart, pairingComplete, type PairingProbe, type PairingStart } from './app.svelte'
+  import { app, pairingProbe, pairingStart, pairingComplete, type PairingProbe, type PairingStart } from './app.svelte'
   import Fingerprint from './Fingerprint.svelte'
   import { RelayError } from './relay'
   import { renderSVG } from 'uqr'
@@ -224,6 +224,17 @@
         <p class="muted small">Waiting for {host.trim()} — {Math.max(0, Math.ceil(showLeft / 60))} minutes left. The relay sees only a hash of this code.</p>
         {#if error}<p class="error" role="alert">{error}</p>{/if}
         <div class="actions"><button type="button" class="btn quiet" onclick={cancelShow}>Cancel</button></div>
+      </div>
+    {:else if step === 'confirm' && probe && app.vault.identity?.account_id === probe.account.account_id}
+      <div class="stack">
+        <h2>This browser already holds that account</h2>
+        <p class="muted">
+          {probe.account.username}@{probe.host} is already on this device. Nothing was changed — the code was for
+          another device to join with.
+        </p>
+        <div class="actions">
+          <button class="btn quiet" onclick={onCancel}>Close</button>
+        </div>
       </div>
     {:else if step === 'confirm' && probe}
       <div class="stack">
