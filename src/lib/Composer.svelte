@@ -132,7 +132,10 @@
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: browserDsp(true) })
       const clean = await cleanVoice(stream) // local noise reduction before recording
-      const type = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4'].find((t) => MediaRecorder.isTypeSupported(t))
+      // Prefer AAC in an mp4 container: it is the one format Chrome,
+      // Edge and Safari all record and every client plays. Firefox
+      // falls back to webm/opus, as before.
+      const type = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/ogg;codecs=opus'].find((t) => MediaRecorder.isTypeSupported(t))
       const r = new MediaRecorder(clean.stream, type ? { mimeType: type, audioBitsPerSecond: 32000 } : undefined)
       parts = []
       cancelled = false
