@@ -1,6 +1,17 @@
 {
-  "version": "0.2.6",
+  "version": "0.2.7",
   "entries": [
+    {
+      "version": "0.2.7",
+      "date": "2026-12-08",
+      "title": "The Mac catches up: replies, reactions, edits, and unread counts",
+      "items": [
+        "Reply to a letter, react to it with the five usual marks, edit or withdraw your own, and forward it to another conversation - the Mac now speaks the same letters the web always has, byte for byte.",
+        "Unread counts on the chat list, and the count clears the moment you open the conversation.",
+        "Select several letters on the Mac, then copy or delete them all at once.",
+        "Fixed on the web: an edited letter longer than 255 bytes could arrive garbled, because its length was written into a single byte."
+      ]
+    },
     {
       "version": "0.2.6",
       "date": "2026-02-15",

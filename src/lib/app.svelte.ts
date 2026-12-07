@@ -913,17 +913,13 @@ export async function sendEdit(convId: string, messageId: string, text: string) 
   // Deterministic CBOR: {0: bstr(16) id, 1: text}.
   const idBytes = fromHex(messageId)
   const tBytes = new TextEncoder().encode(body)
-  const textHeader = tBytes.length < 24 ? 1 : 2 // 0x60|n, or 0x78 + len
-  const raw = new Uint8Array(4 + idBytes.length + 1 + textHeader + tBytes.length)
+  const th = cborHeader(3, tBytes.length)
+  const raw = new Uint8Array(4 + idBytes.length + 1 + th.length + tBytes.length)
   let o = 0
   raw[o++] = 0xa2; raw[o++] = 0x00; raw[o++] = 0x58; raw[o++] = idBytes.length
   raw.set(idBytes, o); o += idBytes.length
   raw[o++] = 0x01
-  if (tBytes.length < 24) {
-    raw[o++] = 0x60 | tBytes.length
-  } else {
-    raw[o++] = 0x78; raw[o++] = tBytes.length
-  }
+  raw.set(th, o); o += th.length
   raw.set(tBytes, o)
   target.text = body
   target.editedAt = now()
@@ -1012,6 +1008,15 @@ function applyRevision(relay: Relay, senderAccountId: string, msg: Opened) {
   } catch {
     // Malformed revisions are ignored.
   }
+}
+
+/** One deterministic CBOR item header: <24 inline, 24 one-byte length,
+ * 25 two-byte — the forms every client's parser reads. */
+function cborHeader(major: number, length: number): number[] {
+  const m = major << 5
+  if (length < 24) return [m | length]
+  if (length <= 0xff) return [m | 24, length]
+  return [m | 25, length >> 8, length & 0xff]
 }
 
 function readText(raw: Uint8Array, o: number): string | null {
@@ -1173,12 +1178,13 @@ export async function toggleReaction(convId: string, messageId: string, emoji: s
   // Deterministic CBOR: {0: bstr(16) id, 1: text emoji, 2: uint op}.
   const idBytes = fromHex(messageId)
   const eBytes = new TextEncoder().encode(emoji)
-  const raw = new Uint8Array(4 + idBytes.length + 1 + 1 + eBytes.length + 2)
+  const eh = cborHeader(3, eBytes.length)
+  const raw = new Uint8Array(4 + idBytes.length + 1 + eh.length + eBytes.length + 2)
   let o = 0
   raw[o++] = 0xa2; raw[o++] = 0x00; raw[o++] = 0x58; raw[o++] = idBytes.length
   raw.set(idBytes, o); o += idBytes.length
   raw[o++] = 0x01
-  raw[o++] = 0x60 | eBytes.length
+  raw.set(eh, o); o += eh.length
   raw.set(eBytes, o); o += eBytes.length
   raw[o++] = 0x02
   raw[o++] = op
