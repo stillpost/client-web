@@ -659,3 +659,20 @@ dialog.gallery {
 .verify .scan-note.bad {
   color: #b3261e;
 }
+
+/* Diagnostics output (Settings > Diagnostics): the probe's report, in
+   monospace, scrollable, on the field surface. */
+.diag-out {
+  margin: 0.6rem 0 0;
+  padding: 0.7rem 0.85rem;
+  background: var(--fog);
+  color: var(--code-ink);
+  border-radius: 8px;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 18rem;
+  overflow-y: auto;
+}

@@ -519,6 +519,68 @@ async function lookup(relay: Relay, address: string): Promise<Bundle> {
   return { ...b, devices: verified }
 }
 
+/** Read-only reachability diagnostics for one address on one relay (§
+ * the Mac probe, browser edition): what the directory advertises, which
+ * devices survive manifest verification, whether THIS browser's core can
+ * parse and seal to each device's prekey, and this device's own pool
+ * level. Nothing is submitted; no account state changes. */
+export async function runDiagnostics(relayId: string, address: string): Promise<string> {
+  const relay = relayById(relayId)
+  if (!relay?.account) return 'No account on that relay.'
+  const id = await identity()
+  const lines: string[] = []
+  const user = address.trim().toLowerCase().split('@')[0] || relay.account.username
+  let raw: Bundle | null = null
+  try {
+    raw = await control<Bundle>(id, relay.info, relay.url, Op.lookup, { address: `${user}@${relay.host}` })
+  } catch (e) {
+    return `lookup failed: ${e}`
+  }
+  lines.push(`account ${String(raw.account_id).slice(0, 12)}…, ${raw.devices.length} device(s) in the directory`)
+  for (const d of raw.devices) {
+    const did = String(d.device_id).slice(0, 8)
+    const mine = d.device_id === id.device_id ? ' (this device)' : ''
+    if (!d.prekey_spki) {
+      lines.push(`  ${did}… no prekey advertised${mine}`)
+      continue
+    }
+    let trust = 'verifies'
+    try {
+      const facts = await core<{ device_id: string }>('verify_contact', { root_spki: raw.root_spki, manifest: d.manifest ?? raw.manifest, signing_spki: d.signing_spki, now: now() })
+      if (facts.device_id !== d.device_id) trust = 'MANIFEST NAMES ANOTHER DEVICE'
+    } catch (e) {
+      trust = `MANIFEST FAILS (${e})`
+    }
+    let parse = 'parses'
+    try {
+      await core('fingerprint', { spki: d.prekey_spki })
+    } catch (e) {
+      parse = `UNPARSEABLE (${e})`
+    }
+    let seal = 'seals'
+    try {
+      await core('seal_text', {
+        identity: id,
+        to: { account_id: raw.account_id, device_id: d.device_id, prekey_spki: d.prekey_spki, server_id: relay.id },
+        text: 'diagnostics',
+        now: now(),
+        ttl: 60,
+        message_id: await core<string>('new_message_id', {}),
+      })
+    } catch (e) {
+      seal = `SEAL FAILED (${e})`
+    }
+    lines.push(`  ${did}… ${trust}, prekey ${parse}, ${seal}${mine}`)
+  }
+  try {
+    const res = await control<{ prekeys_left?: number }>(id, relay.info, relay.url, Op.fetch, { max: 1 })
+    lines.push(`this device prekeys_left: ${res.prekeys_left ?? 'not reported'}`)
+  } catch (e) {
+    lines.push(`fetch failed: ${e}`)
+  }
+  return lines.join('\n')
+}
+
 function upsertContact(relay: Relay, accountId: string, rootSpki: string, username: string): Contact {
   // An address we already knew now pointing at a different account is a
   // directory change the user must see (§6.3).

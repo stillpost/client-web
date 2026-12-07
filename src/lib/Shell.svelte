@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { app, relayById, addressOf, contactName, strangerName, profileOf, memberName, startConversation, createGroup, markRead, eraseEverything, removeRelay, deleteAccount, pushState, pushEnable, pushDisable, deleteConversation, identity, deepLink, type PushState } from './app.svelte'
+  import { app, relayById, addressOf, contactName, strangerName, profileOf, memberName, startConversation, createGroup, markRead, eraseEverything, removeRelay, deleteAccount, pushState, pushEnable, pushDisable, deleteConversation, identity, deepLink, runDiagnostics, type PushState } from './app.svelte'
   import { exportBackup, importBackup } from './backup'
   import { saveVault } from './vault'
   import { createPack, uploadPack, deletePack } from './packs.svelte'
   import ContextMenu from './ContextMenu.svelte'
   import { qrWithMark } from './qr'
+  import type { Relay } from './types'
   import { APP_VERSION } from './version'
   import Postmark from './Postmark.svelte'
   import Avatar from './Avatar.svelte'
@@ -225,10 +226,26 @@ import { formatSize } from './attachments'
   // Settings: a category list beside a pane (Element-style). Null means
   // "show the list" on narrow screens; the pane falls back to Profile.
   let setCat = $state<string | null>(null)
+  /// Diagnostics state (§ reachability probe).
+  let diagAddress = $state('')
+  let diagOut = $state('')
+  let diagBusy = $state(false)
   let confirmDelAcct = $state(false)
   let delBusy = $state(false)
   let storageUsed = $state<string | null>(null)
   let swState = $state('Checking…')
+
+  async function runDiag(relay: Relay) {
+    diagBusy = true
+    diagOut = ''
+    try {
+      diagOut = await runDiagnostics(relay.id, diagAddress || addressOf(relay))
+    } catch (e) {
+      diagOut = `failed: ${e}`
+    } finally {
+      diagBusy = false
+    }
+  }
   $effect(() => {
     // About-pane facts, read once when the pane is shown. The storage
     // estimate is the browser's own number; the service worker state is
@@ -536,9 +553,13 @@ import { formatSize } from './attachments'
               <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 4v10m0 0l-3.5-3.5M12 14l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /><path d="M5 17.5V19a1.5 1.5 0 001.5 1.5h11A1.5 1.5 0 0019 19v-1.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg>
               Backup
             </button>
-            <button class="set-item" class:on={cat === 'relay'} onclick={() => (setCat = 'relay')}>
-              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="4" y="4.5" width="16" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7" /><rect x="4" y="13.5" width="16" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7" /><circle cx="7.5" cy="7.5" r="0.9" fill="currentColor" /><circle cx="7.5" cy="16.5" r="0.9" fill="currentColor" /></svg>
+            <button class="set-item" class:on={cat === 'relay'} onclick={() => (setCat = 'relay')}
+              ><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="4" y="4.5" width="16" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7" /><rect x="4" y="13.5" width="16" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7" /><circle cx="7.5" cy="7.5" r="0.9" fill="currentColor" /><circle cx="7.5" cy="16.5" r="0.9" fill="currentColor" /></svg>
               Relay
+            </button>
+            <button class="set-item" class:on={cat === 'diagnostics'} onclick={() => (setCat = 'diagnostics')}>
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M10.5 3.5a5 5 0 015 5c0 1.2-.4 2.3-1.1 3.1l5 5-1.8 1.8-5-5a5 5 0 11-2.1-9.9z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" /></svg>
+              Diagnostics
             </button>
             <button class="set-item" class:on={cat === 'about'} onclick={() => (setCat = 'about')}>
               <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.7" /><path d="M12 11v5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /><circle cx="12" cy="8" r="1" fill="currentColor" /></svg>
@@ -681,6 +702,25 @@ import { formatSize } from './attachments'
               {#if relay.rejected}<div><dt>Discarded letters</dt><dd class="tabular warn">{relay.rejected} failed verification</dd></div>{/if}
             </dl>
             {#if relay.syncError}<p class="error">{relay.syncError}</p>{/if}
+          {:else if cat === 'diagnostics'}
+            <h3 class="set-title">Diagnostics</h3>
+            <p class="muted small">
+              What the directory advertises for an address, which devices survive manifest verification, whether this
+              browser's core can parse and seal to each device's prekey, and this device's own pool level. Read-only:
+              nothing is sent, nothing changes.
+            </p>
+            <div class="row">
+              <input
+                id="diag-address"
+                class="field"
+                placeholder="name@{relay.host} — blank tests your own address"
+                bind:value={diagAddress}
+                spellcheck="false"
+                autocomplete="off"
+              />
+              <button class="btn" disabled={diagBusy} onclick={() => runDiag(relay)}>{diagBusy ? 'Testing…' : 'Test address'}</button>
+            </div>
+            {#if diagOut}<pre class="diag-out">{diagOut}</pre>{/if}
           {:else if cat === 'about'}
             <h3 class="set-title">About</h3>
             <div class="about-head">
