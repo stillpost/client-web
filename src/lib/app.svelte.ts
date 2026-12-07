@@ -12,7 +12,7 @@ const PREKEY_TARGET = 100 // §13.1 target pool
 const PREKEY_LOW_WATER = 20
 const PREKEY_TTL = 14 * 86400
 const MESSAGE_TTL = 7 * 86400
-const SYNC_INTERVAL_MS = 4000
+const SYNC_INTERVAL_MS = 5000
 
 export const app = $state({
   ready: false,
@@ -2014,8 +2014,11 @@ function startSync() {
     for (const r of app.vault.relays) {
       if (!r.account) continue
       connectStream(r)
-      // With a live stream, polling is only a slow safety net.
-      const stale = now() - (r.lastSync ?? 0) >= (app.streams[r.id] === 'live' ? 60 : SYNC_INTERVAL_MS / 1000)
+      // The pool check uses the fetch, so it runs on the same cadence
+      // whether or not the stream is live: the pool is inventory drained
+      // by every lookup of this address (§13), and the refill check must
+      // not depend on mail arriving.
+      const stale = now() - (r.lastSync ?? 0) >= 5
       if (stale) void syncRelay(r)
     }
     void flushOutbox()
@@ -2481,7 +2484,10 @@ export async function syncRelay(relay: Relay) {
       await handleItems(relay, id, res.items)
       if (poolNeedsWork(res.prekeys_left, relay)) await replenish(relay, id, true)
       await replenish(relay, id)
-      void reconcilePrekeys(relay, id)
+      // The lookup this used to run every minute is only needed when the
+      // fetch says nothing about the pool: a lookup consumes a prekey
+      // from every active device, so it must never be routine.
+      if (res.prekeys_left === undefined) void reconcilePrekeys(relay, id)
     })
     relay.lastSync = now()
     relay.syncError = undefined
@@ -2615,6 +2621,7 @@ function connectStream(relay: Relay) {
       await handleItems(relay, id, out.body.items)
       if (poolNeedsWork(out.body.prekeys_left, relay)) void replenish(relay, id, true).catch(() => {})
       else void replenish(relay, id)
+      if (out.body.prekeys_left === undefined) void reconcilePrekeys(relay, id).catch(() => {})
     }).catch(() => ws.close())
   ws.onclose = () => {
     if (live.get(relay.id) === l) live.delete(relay.id)
