@@ -750,9 +750,8 @@ import { formatSize } from './attachments'
             </dl>
             <p class="muted small">
               Stillpost is end-to-end encrypted mail through relays you choose. The relay stores sealed envelopes and
-              attachment chunks, and can read none of it. Everything is open source: the client and the protocol core
-              under Apache 2.0, the relay under AGPL 3.0 - so anyone running a modified relay owes its users the
-              modified source.
+              attachment chunks, and can read none of it. The client and the protocol core are open source under
+              Apache 2.0.
             </p>
           {:else if cat === 'danger'}
             <h3 class="set-title danger-title">Danger zone</h3>
