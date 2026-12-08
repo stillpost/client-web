@@ -26,3 +26,4 @@ dist-ssr
 # Vercel CLI link state and local env (the token in .env.local must never ship)
 .vercel/
 .env.local
+src/wasm/
