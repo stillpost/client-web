@@ -374,6 +374,9 @@
                     {/each}
                   </div>
                 {/if}
+                {#if m.degraded && m.state === 'sent'}
+                  <div class="detail">Sent through a recipient device's last-resort prekey — its one-time keys were all used up. Delivery is still end-to-end encrypted.</div>
+                {/if}
                 {#if m.state === 'waiting'}
                   <div class="detail">
                     {m.detail ? `${m.detail} ` : ''}Stillpost will keep trying{m.nextTry ? `, next ${formatTime(m.nextTry)}` : ''}.

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { app, relayById, addressOf, contactName, strangerName, profileOf, memberName, startConversation, createGroup, markRead, eraseEverything, removeRelay, deleteAccount, pushState, pushEnable, pushDisable, deleteConversation, identity, deepLink, runDiagnostics, type PushState } from './app.svelte'
+  import { app, relayById, addressOf, contactName, strangerName, profileOf, memberName, startConversation, createGroup, markRead, eraseEverything, removeRelay, deleteAccount, pushState, pushEnable, pushDisable, deleteConversation, identity, deepLink, runDiagnostics, listDevices, revokeDevice, refreshManifest, type DeviceRow, type PushState } from './app.svelte'
   import { exportContainer, openContainerFile, applyPayload, groupCount, recoveryPhrase, type RestoreMode } from './backup'
   import { saveVault } from './vault'
   import { createPack, uploadPack, deletePack } from './packs.svelte'
@@ -316,6 +316,66 @@ import { formatSize } from './attachments'
     pairDialog?.showModal()
   }
 
+  // Devices pane: the directory's view of this account's devices, read
+  // when the pane opens (a LOOKUP consumes a prekey, so not on a timer).
+  let devices = $state<DeviceRow[] | null>(null)
+  let devicesBusy = $state(false)
+  let devicesError = $state('')
+  let revokeBusy = $state<string | null>(null)
+  let confirmRevoke = $state<string | null>(null)
+  let revokedNote = $state('')
+  let refreshBusy = $state(false)
+  let refreshNote = $state('')
+
+  async function loadDevices() {
+    if (!relay) return
+    devicesBusy = true
+    devicesError = ''
+    try {
+      devices = await listDevices(relay.id)
+    } catch (e) {
+      devicesError = e instanceof Error ? e.message : String(e)
+    } finally {
+      devicesBusy = false
+    }
+  }
+
+  function shortId(d: string) {
+    return d.slice(0, 8) + '…'
+  }
+
+  async function doRevoke(deviceId: string) {
+    if (!relay) return
+    revokeBusy = deviceId
+    try {
+      const dropped = await revokeDevice(relay.id, deviceId)
+      revokedNote = dropped > 0
+        ? `Device revoked. ${dropped} queued message${dropped === 1 ? ' was' : 's were'} discarded — they were sealed to the revoked device's keys.`
+        : 'Device revoked. No queued messages had to be discarded.'
+      confirmRevoke = null
+      await loadDevices()
+    } catch (e) {
+      devicesError = e instanceof Error ? e.message : String(e)
+    } finally {
+      revokeBusy = null
+    }
+  }
+
+  async function doRefreshManifest() {
+    if (!relay) return
+    refreshBusy = true
+    refreshNote = ''
+    try {
+      refreshNote = (await refreshManifest(relay.id))
+        ? 'Manifest refreshed at a new epoch.'
+        : 'The relay refused the refresh — it will retry on the next sync.'
+    } catch (e) {
+      refreshNote = e instanceof Error ? e.message : String(e)
+    } finally {
+      refreshBusy = false
+    }
+  }
+
   function pick(id: string) {
     app.selectedRelay = id
     app.selectedConversation = null
@@ -615,6 +675,35 @@ import { formatSize } from './attachments'
             <h3 class="set-title">Devices</h3>
             <button class="btn quiet" onclick={openAddDevice}>Add a device…</button>
             <p class="muted small">Pair another phone or computer with this account. The account keys travel to it end-to-end; the relay can't read them.</p>
+            <div class="row">
+              <button class="btn quiet" disabled={devicesBusy} onclick={loadDevices}>{devicesBusy ? 'Checking…' : devices ? 'Reload devices' : 'Show devices'}</button>
+              <button class="btn quiet" disabled={refreshBusy} onclick={doRefreshManifest}>{refreshBusy ? 'Refreshing…' : 'Refresh manifest'}</button>
+            </div>
+            {#if refreshNote}<p class="muted small">{refreshNote}</p>{/if}
+            {#if revokedNote}<p class="muted small">{revokedNote}</p>{/if}
+            {#if devicesError}<p class="error" role="alert">{devicesError}</p>{/if}
+            {#if devices}
+              {#each devices as d (d.device_id)}
+                <div class="pack-row">
+                  <span>
+                    <span class="mono">{shortId(d.device_id)}</span>
+                    {#if d.mine}<span class="muted small"> · this device</span>{/if}
+                    <span class="muted small"> · {d.status === 0 ? 'active' : d.status === 1 ? 'revoked' : 'expired'} · epoch {d.epoch}</span>
+                  </span>
+                  {#if !d.mine && d.status === 0}
+                    {#if confirmRevoke === d.device_id}
+                      <span class="row">
+                        <button class="btn danger" disabled={revokeBusy !== null} onclick={() => doRevoke(d.device_id)}>Revoke for real</button>
+                        <button class="btn quiet" onclick={() => (confirmRevoke = null)}>Cancel</button>
+                      </span>
+                    {:else}
+                      <button class="btn danger" onclick={() => (confirmRevoke = d.device_id)}>Revoke…</button>
+                    {/if}
+                  {/if}
+                </div>
+              {/each}
+              <p class="muted small">Revoking a device stops it from fetching new letters here and discards letters queued for it — they were sealed to its keys and would be unreadable anyway. The relay tells you how many were discarded.</p>
+            {/if}
           {:else if cat === 'notifications'}
             <h3 class="set-title">Notifications</h3>
             {#if push === 'unsupported'}

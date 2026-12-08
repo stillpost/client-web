@@ -81,6 +81,9 @@ export interface Relay {
     username: string
     prekeys: Prekey[]
     createdAt: number
+    // This account's current manifest COSE (hex), kept for the refresh
+    // cadence; updated on every successful MANIFEST_UPDATE.
+    manifest?: string
     /** This account's published profile on this relay (§31). */
     profile?: ProfileView & { record: string }
     /** Device mirror (§15.9): letters older than this were requested from
@@ -140,6 +143,10 @@ export interface Message {
   at: number
   state: MessageState
   detail?: string
+  /** Set when this letter was sealed to a recipient's flagged last-resort
+   * prekey (SPT/1.1 §7.3): their one-time pool was empty. Disclosed to the
+   * user under the bubble. */
+  degraded?: boolean
   attachment?: AttachmentRef
   /** Message id (hex) this letter quotes, when it is a reply. */
   replyTo?: string
