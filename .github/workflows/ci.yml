@@ -48,6 +48,8 @@ jobs:
       - name: Install wasm-bindgen-cli (matching the protocol crate)
         run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
       - run: bun install --frozen-lockfile
+      - name: Pull project settings
+        run: bunx vercel pull --yes --environment=production --token "$VERCEL_TOKEN"
       - name: Build (wasm + bundle)
         run: SPT_CORE_DIR=$GITHUB_WORKSPACE/protocol bunx vercel build --prod --token "$VERCEL_TOKEN"
         env:
