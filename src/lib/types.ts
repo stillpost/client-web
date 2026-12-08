@@ -245,6 +245,10 @@ export interface HeldText {
 
 export interface Vault {
   version: 1
+  /** SPT/1.1 §2.1 state ladder: 0 = pre-field vault, 1 = current Boletus
+   *  baseline. Absent means 0; a value above CURRENT_STATE_VERSION refuses
+   *  to open (loud downgrade refusal, never silent reinterpretation). */
+  state_version?: number
   identity?: Identity
   relays: Relay[]
   contacts: Record<string, Contact>
@@ -275,4 +279,6 @@ export interface Pack {
   items: PackItem[]
 }
 
-export const emptyVault = (): Vault => ({ version: 1, relays: [], contacts: {}, conversations: {}, groups: {}, orphanChains: [], heldTexts: [], packs: [] })
+export const CURRENT_STATE_VERSION = 1
+
+export const emptyVault = (): Vault => ({ version: 1, state_version: CURRENT_STATE_VERSION, relays: [], contacts: {}, conversations: {}, groups: {}, orphanChains: [], heldTexts: [], packs: [] })

@@ -3,7 +3,7 @@
 import { core, fromHex, now, Op, toHex } from './core'
 import { apiVersion, control, fetchDescriptor, normalizeUrl, RelayError } from './relay'
 import type { AttachmentRef, AvatarRef, Contact, Conversation, DeviceKeys, Group, GroupMember, GroupState, Identity, Message, Prekey, ProfileView, ReceivingChain, Relay, RelayInfo, SendingChain, Vault } from './types'
-import { emptyVault } from './types'
+import { emptyVault, CURRENT_STATE_VERSION } from './types'
 import { deleteFile, eraseVault, getFile, loadVault, saveVault } from './vault'
 import { canStream, streamUrl } from './stream'
 import * as att from './attachments'
@@ -30,6 +30,16 @@ const persist = () => saveVault(app.vault)
 export async function boot() {
   try {
     app.vault = await loadVault()
+    // SPT/1.1 §2: the state ladder. Vaults written before the field existed
+    // read as state_version 0 and migrate silently; anything newer than this
+    // build refuses to open instead of being silently downgraded.
+    const sv = app.vault.state_version ?? 0
+    if (sv > CURRENT_STATE_VERSION) {
+      app.loadError =
+        `This device's Stillpost data was written by a newer version of the app (state ${sv}; this build supports ${CURRENT_STATE_VERSION}). Update the app to open it — the data is untouched.`
+      app.ready = true
+      return
+    }
     // Vaults written before a field existed keep loading: back-fill the
     // defaults here so a refresh after an update never renders an older
     // vault into code that expects the new shape.
@@ -37,6 +47,10 @@ export async function boot() {
     app.vault.orphanChains ??= []
     app.vault.heldTexts ??= []
     app.vault.packs ??= []
+    if (sv < CURRENT_STATE_VERSION) {
+      app.vault.state_version = CURRENT_STATE_VERSION
+      persist()
+    }
     // A self contact is its own root of trust: verified by definition, on
     // every device, however the contact came to exist.
     for (const c of Object.values(app.vault.contacts)) if (c.self) c.verifiedAt ??= now()
