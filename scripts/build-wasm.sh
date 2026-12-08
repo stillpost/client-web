@@ -5,7 +5,7 @@
 # matching the wasm-bindgen crate version.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
-core="$root/../protocol"
+core="${SPT_CORE_DIR:-$root/../protocol}"
 (cd "$core" && cargo build -q --lib --target wasm32-unknown-unknown --release)
 wasm-bindgen --target web --out-dir "$root/src/wasm" --out-name stillpost_core \
   "$core/target/wasm32-unknown-unknown/release/stillpost_core.wasm"
