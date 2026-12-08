@@ -30,7 +30,7 @@ const persist = () => saveVault(app.vault)
 export async function boot() {
   try {
     app.vault = await loadVault()
-    // SPT/1.1 §2: the state ladder. Vaults written before the field existed
+    // SPT/1.1 §3: the state ladder. Vaults written before the field existed
     // read as state_version 0 and migrate silently; anything newer than this
     // build refuses to open instead of being silently downgraded.
     const sv = app.vault.state_version ?? 0

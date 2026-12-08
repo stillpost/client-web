@@ -245,7 +245,7 @@ export interface HeldText {
 
 export interface Vault {
   version: 1
-  /** SPT/1.1 §2.1 state ladder: 0 = pre-field vault, 1 = current Boletus
+  /** SPT/1.1 §3.1 state ladder: 0 = pre-field vault, 1 = current Boletus
    *  baseline. Absent means 0; a value above CURRENT_STATE_VERSION refuses
    *  to open (loud downgrade refusal, never silent reinterpretation). */
   state_version?: number
