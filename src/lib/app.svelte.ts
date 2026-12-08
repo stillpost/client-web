@@ -7,6 +7,8 @@ import { emptyVault, CURRENT_STATE_VERSION } from './types'
 import { deleteFile, eraseVault, getFile, loadVault, saveVault } from './vault'
 import { canStream, streamUrl } from './stream'
 import * as att from './attachments'
+  // (attachments upload is also statically bound below)
+import { decodePackBody, encodePackBody, importPack, itemBytes, uploadPack } from './packs.svelte'
 
 const PREKEY_TARGET = 100 // §13.1 target pool
 const PREKEY_LOW_WATER = 20
@@ -1147,7 +1149,8 @@ export async function sharePackTo(convId: string, packId: string) {
   const relay = relayById(conv?.relayId ?? null)
   const contact = conv && app.vault.contacts[conv.contactId]
   if (!conv || !pack || !relay?.account || !contact || conv.groupId) return
-  const { encodePackBody, uploadPack } = await import('./packs.svelte')
+  // packs.svelte is statically imported everywhere else; use the static
+  // bindings instead of a pointless dynamic import.
   try {
     await uploadPack(await identity(), relay, pack)
   } catch {
@@ -1170,7 +1173,7 @@ export async function sharePackTo(convId: string, packId: string) {
 
 /** Applies a received pack: imports it and records the share. */
 async function applyPack(relay: Relay, senderAccountId: string, msg: Opened) {
-  const { decodePackBody, importPack } = await import('./packs.svelte')
+
   const decoded = msg.body ? await decodePackBody(msg.body) : null
   if (!decoded) return
   const pack = importPack(decoded)
@@ -1200,7 +1203,7 @@ export async function sendSticker(convId: string, packId: string, itemName: stri
   const item = pack?.items.find((i) => i.name === itemName)
   if (!conv || !item) return
   const id = await identity()
-  const { itemBytes } = await import('./packs.svelte')
+
   // Make sure the ciphertext sits on every relay this conversation uses.
   const targetRelays = conv.groupId
     ? Object.values(app.vault.groups[conv.groupId]?.state.members ?? {}).map((mem) => mem.server_id).filter((sid, i, a) => a.indexOf(sid) === i)
@@ -1211,7 +1214,8 @@ export async function sendSticker(convId: string, packId: string, itemName: stri
     try {
       const blob = await itemBytes(id, app.vault.relays.filter((r) => r.account), item)
       const a: AttachmentRef = { manifest: item.manifest, locations: item.locations, kind: 'image', status: 'ready' }
-      const { upload } = await import('./attachments')
+      // attachments is statically imported by half the app; use the binding.
+      const upload = att.upload
       await upload(id, relay, a, () => {}, 365 * 86400)
       item.locations = a.locations
     } catch {

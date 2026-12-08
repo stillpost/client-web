@@ -149,7 +149,7 @@ export function itemUrl(item: PackItem): string | undefined {
   if (hit) return hit
   void (async () => {
     try {
-      const id = await import('./app.svelte').then((m) => m.identity())
+      const id = await identity()
       const relays = app.vault.relays.filter((r) => r.account)
       const blob = await itemBytes(id, relays, item)
       const url = URL.createObjectURL(blob)
