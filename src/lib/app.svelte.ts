@@ -1,7 +1,7 @@
 // Application state and actions. Svelte 5 runes; persisted through the
 // encrypted vault after every mutation.
 import { core, fromHex, now, Op, toHex } from './core'
-import { control, fetchDescriptor, normalizeUrl, RelayError } from './relay'
+import { apiVersion, control, fetchDescriptor, normalizeUrl, RelayError } from './relay'
 import type { AttachmentRef, AvatarRef, Contact, Conversation, DeviceKeys, Group, GroupMember, GroupState, Identity, Message, Prekey, ProfileView, ReceivingChain, Relay, RelayInfo, SendingChain, Vault } from './types'
 import { emptyVault } from './types'
 import { deleteFile, eraseVault, getFile, loadVault, saveVault } from './vault'
@@ -2641,7 +2641,7 @@ const backoff = new Map<string, number>()
 
 function connectStream(relay: Relay) {
   if (!relay.account || live.has(relay.id) || !app.online) return
-  const url = relay.url.replace(/^http/, 'ws') + '/v1/stream'
+  const url = relay.url.replace(/^http/, 'ws') + `/v${apiVersion(relay.info)}/stream`
   let ws: WebSocket
   try {
     ws = new WebSocket(url)

@@ -27,7 +27,12 @@ export function normalizeUrl(input: string): string {
 export async function fetchDescriptor(baseUrl: string): Promise<RelayInfo> {
   let res: Response
   try {
-    res = await fetch(`${baseUrl}/v1/descriptor`)
+    // Bootstrap: the unversioned path works on every relay regardless of
+    // which major versions it serves; the descriptor's own version field
+    // (label 0) then says which endpoint namespace to talk. Older relays
+    // answer only on /v1/descriptor.
+    res = await fetch(`${baseUrl}/descriptor`)
+    if (res.status === 404) res = await fetch(`${baseUrl}/v1/descriptor`)
   } catch {
     throw new RelayError('UNREACHABLE', `Couldn't reach ${baseUrl}. Check the address and that the relay is running.`)
   }
@@ -38,6 +43,13 @@ export async function fetchDescriptor(baseUrl: string): Promise<RelayInfo> {
   } catch (e) {
     throw new RelayError('UNTRUSTED_SERVER', `This relay's identity document failed verification: ${String(e)}`)
   }
+}
+
+/** The endpoint namespace for this relay's protocol version: a relay that
+ * speaks major v answers under /v<v>/..., defaulting to /v1 for relays
+ * pinned before descriptors carried a version. */
+export function apiVersion(relay: RelayInfo): number {
+  return relay.version && relay.version >= 1 ? Math.floor(relay.version) : 1
 }
 
 const messages: Record<string, string> = {
@@ -62,7 +74,7 @@ export async function control<T = any>(
   const req = await core<{ blob: string; request_id: string }>('control_request', { identity, relay, op, body, now: now() })
   let res: Response
   try {
-    res = await fetch(`${base}/v1/control`, {
+    res = await fetch(`${base}/v${apiVersion(relay)}/control`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/octet-stream' },
       body: fromHex(req.blob),

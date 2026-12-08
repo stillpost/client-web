@@ -39,6 +39,12 @@ export interface RelayInfo {
   /** Web-push VAPID public key (§15.7, base64url). Empty when the relay
    * does not send wake-up pings. */
   vapid_public_key?: string
+  /** Major protocol version the relay speaks (descriptor label 0).
+   * Endpoints derive from it: /v1/control, /v2/control, ... */
+  version?: number
+  /** Optional relay services (descriptor label 12): uint64 codes,
+   * 1..63 spec-fixed. Empty when the relay offers none. */
+  capabilities?: number[]
 }
 
 /** Profile values (§31): text keys, plus the avatar commitment. */

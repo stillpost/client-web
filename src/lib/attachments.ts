@@ -4,7 +4,7 @@
 // the whole-file SHA-384 before anything is shown.
 import { core, coreBin, now, sha384Blob } from './core'
 import { compressAuto, compressWith, decompress, type CompFormat } from './compress'
-import { control, RelayError } from './relay'
+import { apiVersion, control, RelayError } from './relay'
 import type { AttachmentRef, Identity, Relay } from './types'
 import { deleteFile, getChunk, getFile, putChunks } from './vault'
 
@@ -182,7 +182,7 @@ export async function upload(id: Identity, relay: Relay, att: AttachmentRef, onP
 async function postRaw(relay: Relay, body: Uint8Array, handle: (hexBlob: string) => Promise<void>) {
   let res: Response
   try {
-    res = await fetch(`${relay.url}/v1/control`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: body as Uint8Array<ArrayBuffer> })
+    res = await fetch(`${relay.url}/v${apiVersion(relay.info)}/control`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: body as Uint8Array<ArrayBuffer> })
   } catch {
     throw new RelayError('UNREACHABLE', `Couldn't reach ${relay.host}.`)
   }
@@ -208,7 +208,7 @@ export async function fetchChunk(id: Identity, relays: Relay[], att: AttachmentR
   })
   let res: Response
   try {
-    res = await fetch(`${relay.url}/v1/control`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: hexBytes(req.blob) })
+    res = await fetch(`${relay.url}/v${apiVersion(relay.info)}/control`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: hexBytes(req.blob) })
   } catch {
     throw new RelayError('UNREACHABLE', `Couldn't reach ${relay.host}.`)
   }
