@@ -205,7 +205,7 @@ export async function createAccount(relayId: string, handle: string | null = nul
 }
 
 // ---------------------------------------------------------------------------
-// Device pairing (§18.3): one key-holding device provisions another over the
+// Device pairing (§17.1): one key-holding device provisions another over the
 // relay. The relay sees only H(secret) and sealed blobs; the account root
 // travels end-to-end, never to the server.
 // ---------------------------------------------------------------------------
@@ -272,11 +272,11 @@ export async function pairingRequestInfo(request: string, code: string): Promise
 }
 
 /** Existing device: seal the account root to the approved device and answer. */
-export async function pairingApprove(relayId: string, beaconKey: string, request: string): Promise<PairingRequestInfo> {
+export async function pairingApprove(relayId: string, beaconKey: string, request: string, code: string): Promise<PairingRequestInfo> {
   const relay = relayById(relayId)
   if (!relay?.account) throw new Error('This relay has no account on it.')
   const id = await identity()
-  const info = await pairingRequestInfo(request)
+  const info = await pairingRequestInfo(request, code)
   const epoch = await accountEpoch(relay, id)
   const { response } = await core<{ response: string }>('pairing_response_new', {
     identity: id,
@@ -428,7 +428,7 @@ export async function pairingComplete(p: PairingProbe, onStep?: (text: string) =
 }
 
 // ---------------------------------------------------------------------------
-// Web-push wake-ups (§15.7): the relay pings the browser when mail is
+// Web-push wake-ups (§20): the relay pings the browser when mail is
 // waiting. Pushes carry no content — the worker shows at most "new mail"
 // and the page fetches and decrypts as usual, so the push provider learns
 // nothing but the fact of a wake-up.
@@ -506,7 +506,7 @@ async function lookup(relay: Relay, address: string): Promise<Bundle> {
   const verified: Bundle['devices'] = []
   for (const d of b.devices) {
     try {
-      // Each device is vouched for by its own root-signed manifest (§10.4).
+      // Each device is vouched for by its own root-signed manifest (§5.7).
       // The account-level manifest moves forward every time a device is
       // added, so verifying against it would silently drop every other
       // device the moment a second one pairs.
@@ -1490,7 +1490,7 @@ async function deliver(relay: Relay, contact: Contact, m: Message) {
 
 const CT_GROUP_STATE = 64
 const CT_SENDER_KEY = 65
-/** Typing notice (§15.8 spirit): ephemeral, never stored, short-lived. */
+/** Typing notice (§15.9 spirit): ephemeral, never stored, short-lived. */
 const CT_TYPING = 6
 /** Read receipt: the highest message id the sender has seen. */
 const CT_READ = 7
@@ -2092,7 +2092,7 @@ function startSync() {
     void flushOutbox(true)
   })
   addEventListener('offline', () => (app.online = false))
-  // A push wake-up (§15.7) means mail is waiting: sync at once instead of
+  // A push wake-up (§20) means mail is waiting: sync at once instead of
   // waiting for the next tick.
   navigator.serviceWorker?.addEventListener('message', (e) => {
     if (e.data?.type === 'stillpost-push') for (const r of app.vault.relays) if (r.account) void syncRelay(r)
@@ -2275,7 +2275,7 @@ async function handleItems(relay: Relay, id: Identity, items: FetchItem[]) {
 }
 
 // ---------------------------------------------------------------------------
-// Device mirror (§15.8): the account's devices keep each other current. The
+// Device mirror (§15.9): the account's devices keep each other current. The
 // relay queue is per device, so every registered device already gets its own
 // copy of every letter; what queues cannot do is carry history to a device
 // that paired later, or mark a letter sent on one device as sent on the
@@ -2429,7 +2429,7 @@ async function serveSyncReq(relay: Relay, since: number) {
   }
 }
 
-/** Asks the account's other devices for everything this one lacks (§15.8).
+/** Asks the account's other devices for everything this one lacks (§15.9).
  * Runs once per relay per session, shortly after the first sync. */
 function requestBackfill(relay: Relay) {
   const since = relay.account?.mirrorSince ?? 0

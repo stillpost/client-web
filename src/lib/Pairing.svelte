@@ -1,5 +1,5 @@
 <script lang="ts">
-  // New-device pairing (§18.3): this browser has no account yet and takes one
+  // New-device pairing (§17.1): this browser has no account yet and takes one
   // over from an existing device through a code the relay can only hash.
   import { onMount, untrack } from 'svelte'
   import { app, pairingProbe, pairingStart, pairingComplete, type PairingProbe, type PairingStart } from './app.svelte'

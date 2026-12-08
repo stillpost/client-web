@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Existing-device side of pairing (§18.3): publish a beacon, show the code
+  // Existing-device side of pairing (§17.1): publish a beacon, show the code
   // as a QR and typed groups, approve the requesting device, seal the account
   // root to it. The relay sees only H(secret) and opaque sealed blobs.
   import { onMount } from 'svelte'
@@ -174,7 +174,7 @@
     phase = 'approving'
     error = ''
     try {
-      await pairingApprove(relayId, start.beacon_key, requestBlob)
+      await pairingApprove(relayId, start.beacon_key, requestBlob, start.code)
       phase = 'added'
     } catch (e) {
       error = e instanceof RelayError ? e.message : String(e)

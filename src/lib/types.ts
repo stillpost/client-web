@@ -12,7 +12,7 @@ export interface Identity {
   encryption_spki: string
 }
 
-/** Device-only keys (§18.3): enough to sign a pairing request and receive the
+/** Device-only keys (§17.1): enough to sign a pairing request and receive the
  * sealed response, but without the account root. The root arrives during
  * pairing; `account_id` is present only after it is bound. */
 export interface DeviceKeys {
@@ -36,7 +36,7 @@ export interface RelayInfo {
   descriptor: string
   /** Profile policy (§31.5). Absent on relays pinned before profiles. */
   profile_policy?: { any_key: boolean; keys: string[]; max_bytes: number }
-  /** Web-push VAPID public key (§15.7, base64url). Empty when the relay
+  /** Web-push VAPID public key (§20, base64url). Empty when the relay
    * does not send wake-up pings. */
   vapid_public_key?: string
   /** Major protocol version the relay speaks (descriptor label 0).
@@ -83,7 +83,7 @@ export interface Relay {
     createdAt: number
     /** This account's published profile on this relay (§31). */
     profile?: ProfileView & { record: string }
-    /** Device mirror (§15.8): letters older than this were requested from
+    /** Device mirror (§15.9): letters older than this were requested from
      * a sibling device, so a later request doesn't ask for them again. */
     mirrorSince?: number
   }
