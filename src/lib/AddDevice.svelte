@@ -156,7 +156,7 @@
       if (read.request && phase === 'waiting') {
         try {
           requestBlob = read.request
-          request = await pairingRequestInfo(read.request)
+          request = await pairingRequestInfo(read.request, start!.code)
           phase = 'request'
         } catch {
           /* unreadable request; keep waiting */

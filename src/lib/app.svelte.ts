@@ -267,8 +267,8 @@ export interface PairingRequestInfo {
 }
 
 /** Existing device: verify and describe the requesting device. */
-export async function pairingRequestInfo(request: string): Promise<PairingRequestInfo> {
-  return core<PairingRequestInfo>('pairing_request_read', { request })
+export async function pairingRequestInfo(request: string, code: string): Promise<PairingRequestInfo> {
+  return core<PairingRequestInfo>('pairing_request_read', { request, code })
 }
 
 /** Existing device: seal the account root to the approved device and answer. */
@@ -365,7 +365,7 @@ export async function pairingComplete(p: PairingProbe, onStep?: (text: string) =
   if (app.vault.identity) throw new Error('This browser already holds an account. Erase it first if you mean to replace it.')
 
   onStep?.('Asking the other device…')
-  const { request } = await core<{ request: string }>('pairing_request_new', { identity: p.device, now: now() })
+  const { request } = await core<{ request: string }>('pairing_request_new', { identity: p.device, code: p.code, now: now() })
   await control(p.device, p.info, p.url, Op.pairingWrite, { beacon_key: p.beaconKey, request })
 
   onStep?.('Waiting for the other device to approve…')
