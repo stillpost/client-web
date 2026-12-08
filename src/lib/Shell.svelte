@@ -765,9 +765,8 @@ import { formatSize } from './attachments'
             </div>
             <dl class="facts">
               <div><dt>Version</dt><dd class="tabular">{APP_VERSION}</dd></div>
-              <div><dt>Protocol</dt><dd class="tabular">SPT/1</dd></div>
+              <div><dt>Protocol</dt><dd class="tabular">SPT/1.1</dd></div>
               <div><dt>License</dt><dd><a class="about-link" href="https://github.com/stillpost/client-web/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Apache 2.0</a></dd></div>
-              <div><dt>Relay services</dt><dd><ProtocolBadges caps={relay?.capabilities} /></dd></div>
             </dl>
             <div class="about-links">
               <a class="about-link" href="https://web.stillpost.dev" target="_blank" rel="noopener noreferrer">Website</a>
