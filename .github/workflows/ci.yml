@@ -26,3 +26,38 @@ jobs:
       - run: bun run test
       - run: bunx svelte-check --tsconfig ./tsconfig.app.json
       - run: SPT_CORE_DIR=$GITHUB_WORKSPACE/protocol bun run build
+
+  deploy:
+    # Deploys are automatic: every green main push ships the prebuilt
+    # bundle. The wasm core is built from the protocol checkout's main —
+    # when protocol changes, its own CI is the gate; this picks it up on
+    # the next web push (or via the repository-dispatch workflow).
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: stillpost/protocol
+          path: protocol
+          ref: main
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: oven-sh/setup-bun@v2
+      - name: Install wasm-bindgen-cli (matching the protocol crate)
+        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - run: bun install --frozen-lockfile
+      - name: Build (wasm + bundle)
+        run: SPT_CORE_DIR=$GITHUB_WORKSPACE/protocol vercel build --prod --token "$VERCEL_TOKEN"
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      - name: Deploy prebuilt
+        run: vercel deploy --prebuilt --prod --yes --token "$VERCEL_TOKEN"
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
