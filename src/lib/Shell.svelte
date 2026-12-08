@@ -1,6 +1,6 @@
 <script lang="ts">
   import { app, relayById, addressOf, contactName, strangerName, profileOf, memberName, startConversation, createGroup, markRead, eraseEverything, removeRelay, deleteAccount, pushState, pushEnable, pushDisable, deleteConversation, identity, deepLink, runDiagnostics, type PushState } from './app.svelte'
-  import { exportBackup, importBackup } from './backup'
+  import { exportContainer, openContainerFile, applyPayload, groupCount, recoveryPhrase, type RestoreMode } from './backup'
   import { saveVault } from './vault'
   import { createPack, uploadPack, deletePack } from './packs.svelte'
   import ContextMenu from './ContextMenu.svelte'
@@ -63,14 +63,18 @@ import { formatSize } from './attachments'
     compFormat = v
     try { localStorage.setItem('sp-comp-format', v) } catch { /* private mode */ }
   }
-  // Encrypted backup: one passphrase protects the exported vault; import
-  // replaces everything on this device after a deliberate confirmation.
+  // SPT-012 backup container: export data under a passphrase; restore
+  // merges or replaces this device's data (the container carries data, not
+  // identity — the recovery phrase below is the identity). The phrase is
+  // derived from the root seed on demand and never stored.
   let backupPass = $state('')
   let backupPass2 = $state('')
   let backupBusy = $state(false)
   let backupError = $state('')
   let backupFile = $state<File | null>(null)
   let backupInput = $state<HTMLInputElement>()
+  let restoreMode = $state<RestoreMode>('merge')
+  let phraseShown = $state('')
 
   async function downloadBackup() {
     backupError = ''
@@ -78,10 +82,10 @@ import { formatSize } from './attachments'
     if (backupPass !== backupPass2) { backupError = 'The two passphrases don\'t match.'; return }
     backupBusy = true
     try {
-      const blob = await exportBackup($state.snapshot(app.vault), backupPass)
+      const blob = await exportContainer($state.snapshot(app.vault), backupPass)
       const a = document.createElement('a')
       a.href = URL.createObjectURL(blob)
-      a.download = `stillpost-backup-${new Date().toISOString().slice(0, 10)}.json`
+      a.download = `stillpost-backup-${new Date().toISOString().slice(0, 10)}.spbc`
       a.click()
       URL.revokeObjectURL(a.href)
       backupPass = ''
@@ -99,12 +103,22 @@ import { formatSize } from './attachments'
     if (!backupPass) { backupError = 'Enter the backup\'s passphrase.'; return }
     backupBusy = true
     try {
-      const v = await importBackup(backupFile, backupPass)
-      await saveVault(v)
+      const { payload } = await openContainerFile(backupFile, backupPass)
+      const vault = applyPayload($state.snapshot(app.vault), payload, restoreMode)
+      await saveVault(vault)
       location.reload()
     } catch (e) {
       backupError = e instanceof Error ? e.message : String(e)
       backupBusy = false
+    }
+  }
+
+  async function revealPhrase() {
+    backupError = ''
+    try {
+      phraseShown = await recoveryPhrase($state.snapshot(app.vault))
+    } catch (e) {
+      backupError = e instanceof Error ? e.message : String(e)
     }
   }
   let push = $state<PushState>('unsupported')
@@ -668,9 +682,10 @@ import { formatSize } from './attachments'
           {:else if cat === 'backup'}
             <h3 class="set-title">Backup</h3>
             <p class="muted small">
-              Export this account — its keys, contacts, and letter history — encrypted under a passphrase. Keep the file
-              somewhere safe and the passphrase somewhere safer: without both, the backup is unreadable. Attachments are
-              not included; letters keep their text, and files still on the relay re-download after a restore.
+              Export your account data — contacts, groups, and conversation list — as an encrypted SPT-012 container.
+              The file holds your data, not your identity: your identity is the recovery phrase below. Keep the file
+              somewhere safe and the passphrase somewhere safer. Attachments are not included; files still on the relay
+              re-download after a restore.
             </p>
             <div class="backup-grid">
               <div>
@@ -680,17 +695,32 @@ import { formatSize } from './attachments'
                 <button class="btn quiet" disabled={backupBusy} onclick={downloadBackup}>{backupBusy ? 'Encrypting…' : 'Download backup'}</button>
               </div>
               <div>
-                <p class="label">Restore</p>
-                <input class="visually-hidden" type="file" accept="application/json,.json" bind:this={backupInput} onchange={(e) => (backupFile = e.currentTarget.files?.[0] ?? null)} />
+                <p class="label">Restore into this device</p>
+                <input class="visually-hidden" type="file" accept=".spbc,application/octet-stream" bind:this={backupInput} onchange={(e) => (backupFile = e.currentTarget.files?.[0] ?? null)} />
                 <button class="btn quiet small-btn" onclick={() => backupInput?.click()}>{backupFile ? backupFile.name : 'Choose backup file'}</button>
                 <input class="field" type="password" bind:value={backupPass} placeholder="Backup passphrase" autocomplete="off" />
                 {#if backupFile}
-                  <p class="muted small">Restoring replaces everything on this device with the backup's contents.</p>
-                  <button class="btn danger" disabled={backupBusy} onclick={restoreBackup}>{backupBusy ? 'Restoring…' : 'Restore and reload'}</button>
+                  <label class="muted small">When the device already has data:
+                    <select class="field" bind:value={restoreMode}>
+                      <option value="merge">Merge — keep what is here, add what is missing</option>
+                      <option value="replace">Replace — start from the backup's contents</option>
+                    </select>
+                  </label>
+                  <button class="btn danger" disabled={backupBusy} onclick={restoreBackup}>{backupBusy ? 'Restoring…' : 'Restore'}</button>
                 {/if}
               </div>
             </div>
             {#if backupError}<p class="error" role="alert">{backupError}</p>{/if}
+            <p class="label">Recovery phrase</p>
+            {#if phraseShown}
+              <p class="mono" style="user-select: all; word-break: break-word;">{phraseShown}</p>
+              <p class="muted small">This phrase IS your account. Anyone who reads it can become you; if you lose it and
+                your devices, no one can recover the account. It is never stored — write it down now.</p>
+              <button class="btn quiet small-btn" onclick={() => (phraseShown = '')}>Hide</button>
+            {:else}
+              <button class="btn quiet small-btn" onclick={revealPhrase}>Show my recovery phrase</button>
+              <p class="muted small">24 words, derived from your account's root key. Shown once per reveal; never stored.</p>
+            {/if}
           {:else if cat === 'relay'}
             <h3 class="set-title">Relay</h3>
             <p class="label">Fingerprint</p>
