@@ -1,0 +1,49 @@
+name: Release
+
+# Cutting a tag builds the browser client (wasm core from the protocol
+# checkout + the vite bundle) and attaches the deployable bundle to the
+# GitHub release. Production serving stays on Vercel's main-branch deploys;
+# a tag release is the versioned snapshot of exactly what shipped.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build only, skip the release upload'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: stillpost/protocol
+          path: protocol
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: oven-sh/setup-bun@v2
+      - name: Install wasm-bindgen-cli (matching the protocol crate)
+        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - run: bun install --frozen-lockfile
+      - run: SPT_CORE_DIR=$GITHUB_WORKSPACE/protocol bun run build
+      - name: Stage artifact
+        run: |
+          zip -r "stillpost-web-${{ github.ref_name }}.zip" dist
+          sha256sum "stillpost-web-${{ github.ref_name }}.zip" > "stillpost-web-${{ github.ref_name }}.zip.sha256"
+      - name: Upload to the release
+        if: ${{ !inputs.dry_run }}
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            stillpost-web-*.zip
+            stillpost-web-*.sha256
+          generate_release_notes: true
