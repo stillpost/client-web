@@ -5,6 +5,7 @@
   import type { RelayInfo } from './types'
   import Postmark from './Postmark.svelte'
   import Fingerprint from './Fingerprint.svelte'
+  import ProtocolBadges from './ProtocolBadges.svelte'
 
   let { onDone, startAt = null }: { onDone: () => void; startAt?: string | null } = $props()
 
@@ -166,6 +167,7 @@
         </div>
       </div>
       <Fingerprint hex={found.info.root_fingerprint} />
+      <ProtocolBadges caps={found.info.capabilities} showClient />
       <p class="muted">
         Compare this fingerprint with the one published by whoever runs the relay. Once you trust it, Stillpost refuses this
         address if it ever presents a different identity.
