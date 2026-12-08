@@ -25,4 +25,4 @@ jobs:
       - run: SPT_CORE_DIR=$GITHUB_WORKSPACE/protocol sh scripts/build-wasm.sh
       - run: bun run test
       - run: bunx svelte-check --tsconfig ./tsconfig.app.json
-      - run: bun run build
+      - run: SPT_CORE_DIR=$GITHUB_WORKSPACE/protocol bun run build
