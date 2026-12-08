@@ -215,7 +215,7 @@ export async function createAccount(relayId: string, handle: string | null = nul
     prekeys: prekeys.records,
   })
   if (reg.account_id !== id.account_id) throw new Error('The relay registered a different account than this device holds. Aborted.')
-  relay.account = { username: reg.username, prekeys: prekeys.keep, createdAt: now() }
+  relay.account = { username: reg.username, prekeys: prekeys.keep, createdAt: now(), manifest }
   await persist()
   void syncRelay(relay)
 }
@@ -433,7 +433,7 @@ export async function pairingComplete(p: PairingProbe, onStep?: (text: string) =
     info: p.info,
     trustedAt: now(),
     rejected: 0,
-    account: { username: prov.username, prekeys: prekeys.keep, createdAt: now() },
+    account: { username: prov.username, prekeys: prekeys.keep, createdAt: now(), manifest: '' },
   }
   app.vault.relays.push(relay)
   app.selectedRelay = relay.id
@@ -507,7 +507,7 @@ interface Bundle {
   manifest: string
   server_id: string
   profile: string | null
-  devices: { device_id: string; signing_spki: string; encryption_spki: string; prekey_id: string | null; prekey_spki: string | null; manifest?: string | null }[]
+  devices: { device_id: string; signing_spki: string; encryption_spki: string; prekey_id: string | null; prekey_spki: string | null; manifest?: string | null; last_resort?: boolean }[]
 }
 
 /** Looks an address up on the given relay and verifies the whole chain
@@ -577,7 +577,7 @@ export async function runDiagnostics(relayId: string, address: string): Promise<
     try {
       await core('seal_text', {
         identity: id,
-        to: { account_id: raw.account_id, device_id: d.device_id, prekey_spki: d.prekey_spki, server_id: relay.id },
+        to: { account_id: raw.account_id, device_id: d.device_id, prekey_spki: d.prekey_spki, server_id: relay.id, last_resort: !!d.last_resort },
         text: 'diagnostics',
         now: now(),
         ttl: 60,
@@ -1454,7 +1454,7 @@ async function deliver(relay: Relay, contact: Contact, m: Message) {
     if (m.id.startsWith('local-')) m.id = await core<string>('new_message_id', {})
     const envelopes: string[] = []
     for (const d of ready) {
-      const to = { account_id: b.account_id, device_id: d.device_id, prekey_spki: d.prekey_spki, server_id: relay.id }
+      const to = { account_id: b.account_id, device_id: d.device_id, prekey_spki: d.prekey_spki, server_id: relay.id, last_resort: !!d.last_resort }
       const sealed = m.attachment
         ? await core<{ envelope: string; message_id: string }>('seal_attachment', {
             identity: id,
@@ -1480,6 +1480,9 @@ async function deliver(relay: Relay, contact: Contact, m: Message) {
     const res = envelopes.length
       ? await control<{ results: { status_name: string }[] }>(id, relay.info, relay.url, Op.send, { envelopes })
       : { results: [] }
+    // SPT/1.1 §7.3: disclose the degraded channel when this letter went to
+    // a device through its flagged last-resort prekey.
+    if (ready.some((d) => d.last_resort)) m.degraded = true
     const failed = res.results.filter((r) => r.status_name !== 'OK')
     if (res.results.length && failed.length === res.results.length) throw new RelayError(failed[0].status_name, `The relay refused the letter (${failed[0].status_name}).`)
     m.state = 'sent'
@@ -1576,7 +1579,7 @@ async function sendPairwise(g: Group, member: GroupMember, contentType: number, 
     if (!(await prekeyParseable(d.prekey_spki)) || !d.prekey_spki) continue
     const sealed = await core<{ envelope: string }>('seal_extension', {
       identity: id,
-      to: { account_id: b.account_id, device_id: d.device_id, prekey_spki: d.prekey_spki, server_id: relay.id },
+      to: { account_id: b.account_id, device_id: d.device_id, prekey_spki: d.prekey_spki, server_id: relay.id, last_resort: !!d.last_resort },
       content_type: contentType,
       conversation_id: g.id,
       body,
@@ -2341,7 +2344,7 @@ async function mirror(relay: Relay, payload: MirrorPayload) {
     for (const d of devs) {
       const sealed = await core<{ envelope: string }>('seal_extension', {
         identity: id,
-        to: { account_id: id.account_id, device_id: d.device_id, prekey_spki: d.prekey_spki, server_id: relay.id },
+        to: { account_id: id.account_id, device_id: d.device_id, prekey_spki: d.prekey_spki, server_id: relay.id, last_resort: !!d.last_resort },
         content_type: CT_DEVICE_MIRROR,
         conversation_id: NO_CONVERSATION,
         body,
@@ -2554,6 +2557,132 @@ async function incomingMessage(_relay: Relay, msg: Opened): Promise<Message> {
   }
 }
 
+/** One device of this account, as the directory currently sees it. */
+export interface DeviceRow {
+  device_id: string
+  mine: boolean
+  epoch: number
+  status: number
+  valid_until: number
+  signing_fingerprint: string
+  encryption_fingerprint: string
+  created_at: number
+}
+
+/** The account's active devices from the directory — the source of truth
+ * for building a manifest set (SPT/1.1 §5.1). Each row carries the facts
+ * its manifest COSE states. */
+export async function listDevices(relayId: string): Promise<DeviceRow[]> {
+  const relay = relayById(relayId)
+  if (!relay?.account) throw new RelayError('NO_ACCOUNT', 'No account on that relay.')
+  const id = await identity()
+  const b = await control<Bundle>(id, relay.info, relay.url, Op.lookup, { address: addressOf(relay) })
+  const rows: DeviceRow[] = []
+  for (const d of b.devices) {
+    if (!d.manifest) continue
+    const mf = await core<DeviceRow & { device_id: string }>('manifest_info', { manifest: d.manifest })
+    rows.push({
+      device_id: mf.device_id,
+      mine: mf.device_id === id.device_id,
+      epoch: mf.epoch,
+      status: mf.status,
+      valid_until: mf.valid_until,
+      signing_fingerprint: mf.signing_fingerprint,
+      encryption_fingerprint: mf.encryption_fingerprint,
+      created_at: mf.created_at,
+    })
+  }
+  return rows
+}
+
+/** Builds and submits a MANIFEST_UPDATE for the given device statuses
+ * (§5.1): every active device from the directory, re-signed at the next
+ * epoch; `overrides` maps device ID to 0 active / 1 revoked / 2 expired,
+ * and absent overrides keep each device's current status. Returns the
+ * number of queued letters the relay discarded on revoked devices (§5.2). */
+async function manifestUpdate(relay: Relay, id: Identity, overrides: Map<string, number>): Promise<number> {
+  const b = await control<Bundle>(id, relay.info, relay.url, Op.lookup, { address: addressOf(relay) })
+  const rows: DeviceRow[] = []
+  let epoch = (await core<{ epoch: number }>('manifest_info', { manifest: b.manifest })).epoch
+  for (const d of b.devices) {
+    if (!d.manifest) continue
+    const mf = await core<DeviceRow & { device_id: string }>('manifest_info', { manifest: d.manifest })
+    epoch = Math.max(epoch, mf.epoch)
+    rows.push({
+      device_id: mf.device_id,
+      mine: mf.device_id === id.device_id,
+      epoch: mf.epoch,
+      status: mf.status,
+      valid_until: mf.valid_until,
+      signing_fingerprint: mf.signing_fingerprint,
+      encryption_fingerprint: mf.encryption_fingerprint,
+      created_at: mf.created_at,
+    })
+  }
+  const entries = rows.map((r) => ({
+    device_id: r.device_id,
+    status: overrides.get(r.device_id) ?? r.status,
+    signing_fingerprint: r.signing_fingerprint,
+    encryption_fingerprint: r.encryption_fingerprint,
+    created_at: r.created_at,
+  }))
+  const set = await core<{ manifests: string[] }>('manifest_update', {
+    identity: id,
+    entries,
+    epoch: epoch + 1,
+    now: now(),
+    validity: MANIFEST_VALIDITY,
+  })
+  const res = await control<{ dropped?: number }>(id, relay.info, relay.url, Op.manifestUpdate, { manifests: set.manifests })
+  if (relay.account) {
+    relay.account.manifest = set.manifests[0] ?? relay.account.manifest
+    await persist()
+  }
+  return res.dropped ?? 0
+}
+
+/** Revokes one device of this account (§5). Returns the number of queued
+ * letters the relay discarded — the user sees this number. */
+export async function revokeDevice(relayId: string, deviceId: string): Promise<number> {
+  const relay = relayById(relayId)
+  if (!relay?.account) throw new RelayError('NO_ACCOUNT', 'No account on that relay.')
+  const id = await identity()
+  if (deviceId === id.device_id) {
+    throw new RelayError('AUTHORIZATION_FAILED', 'This device cannot revoke itself; do it from another device.')
+  }
+  return manifestUpdate(relay, id, new Map([[deviceId, 1]]))
+}
+
+/** Refreshes the account's manifests at a new epoch with a fresh validity
+ * interval (§6.1). Returns true when the relay accepted the set. */
+export async function refreshManifest(relayId: string): Promise<boolean> {
+  const relay = relayById(relayId)
+  if (!relay?.account) throw new RelayError('NO_ACCOUNT', 'No account on that relay.')
+  const id = await identity()
+  try {
+    await manifestUpdate(relay, id, new Map())
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** §6.2 cadence: refresh when less than half the validity window remains
+ * or fewer than 24 h are left, checked on each successful sync. A lapsed
+ * manifest still answers MANIFEST_UPDATE, so failure is not fatal. */
+async function ensureFreshManifest(relay: Relay, id: Identity): Promise<void> {
+  try {
+    if (!relay.account?.manifest) return
+    const mf = await core<{ valid_from: number; valid_until: number }>('manifest_info', { manifest: relay.account.manifest })
+    const remaining = mf.valid_until - now()
+    const window = mf.valid_until - mf.valid_from
+    if (remaining > Math.max(24 * 3600, Math.floor(window / 2))) return
+    await manifestUpdate(relay, id, new Map())
+  } catch {
+    /* the next sync retries */
+  }
+}
+
 export async function syncRelay(relay: Relay) {
   if (!relay.account || syncing.has(relay.id)) return
   syncing.add(relay.id)
@@ -2568,6 +2697,7 @@ export async function syncRelay(relay: Relay) {
       // fetch says nothing about the pool: a lookup consumes a prekey
       // from every active device, so it must never be routine.
       if (res.prekeys_left === undefined) void reconcilePrekeys(relay, id)
+      await ensureFreshManifest(relay, id)
     })
     relay.lastSync = now()
     relay.syncError = undefined

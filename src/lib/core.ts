@@ -57,6 +57,8 @@ export const Op = {
   deviceAdd: 19,
   pairingRespond: 20,
   accountDelete: 21,
+  /** SPT/1.1 §5.1: publish the complete root-signed manifest set. */
+  manifestUpdate: 22,
 } as const
 
 const HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'))
