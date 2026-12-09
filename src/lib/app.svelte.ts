@@ -113,9 +113,27 @@ export function contactName(c: Contact, relayId?: string): string {
 
 /** Step 1 of adding a relay: fetch and verify its descriptor. Nothing is
  * stored until the user explicitly trusts the shown fingerprint (§7.4). */
-export async function inspectRelay(input: string): Promise<{ url: string; info: RelayInfo; host: string }> {
-  const url = normalizeUrl(input)
+export async function inspectRelay(input: string): Promise<{ url: string; info: RelayInfo; host: string; label?: string }> {
+  // SPT/1.1 §13: DNS discovery may redirect an identity host to an
+  // endpoint, or name the address domain behind an endpoint URL. Every
+  // claimed fact is re-verified below against the descriptor.
+  let d: Discovery = { url: normalizeUrl(input), host: '' }
+  try {
+    d = await discover(input)
+  } catch (e) {
+    // DISCOVERY_MISMATCH propagates; anything else is the 1.0 fallback.
+    if (e instanceof RelayError) throw e
+  }
+  const url = d.url
   const info = await fetchDescriptor(url)
+  // §13.2: the descriptor must carry the root the record named, and its
+  // base_url must be the identity host.
+  if (d.root && info.server_id !== d.root) {
+    throw new RelayError('UNTRUSTED_SERVER', `The relay at ${new URL(url).host} is not the one the address names. Don't continue unless the relay operator confirms a key change.`)
+  }
+  if (d.host && new URL(info.base_url).host !== d.host) {
+    throw new RelayError('UNTRUSTED_SERVER', `The relay's identity document claims a different address domain than its discovery record.`)
+  }
   const host = new URL(info.base_url).host
   const pinned = app.vault.relays.find((r) => r.host === host)
   if (pinned && pinned.id !== info.server_id) {

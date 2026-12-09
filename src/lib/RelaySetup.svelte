@@ -169,6 +169,7 @@
         <Postmark id={found.info.server_id} size={72} label="Relay postmark" />
         <div>
           <p class="host">{found.host}</p>
+          {#if found.label}<p class="muted small">{found.label}</p>{/if}
           <p class="muted small">Relay identity</p>
         </div>
       </div>
