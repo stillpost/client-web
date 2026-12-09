@@ -376,6 +376,11 @@
                 {/if}
                 {#if m.degraded && m.state === 'sent'}
                   <div class="detail">Sent through a recipient device's last-resort prekey — its one-time keys were all used up. Delivery is still end-to-end encrypted.</div>
+                {:else if m.degraded && m.state === 'received'}
+                  <!-- SPT/1.1 §7.3: the notice is the recipient's own
+                  knowledge (this device's flagged prekey opened it), not
+                  the sender's claim — so it cannot be suppressed. -->
+                  <div class="detail">Delivered through this device's last-resort prekey — its one-time keys were all used up, so this letter is readable by whoever held that key while it was valid. Delivery is still end-to-end encrypted.</div>
                 {/if}
                 {#if m.state === 'waiting'}
                   <div class="detail">

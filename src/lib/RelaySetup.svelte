@@ -17,7 +17,7 @@
   let busy = $state(false)
   let status = $state('')
   let error = $state('')
-  let found = $state<{ url: string; info: RelayInfo; host: string } | null>(null)
+  let found = $state<{ url: string; info: RelayInfo; host: string; label?: string } | null>(null)
   let relayId = $state<string | null>(initial)
   let copied = $state(false)
 

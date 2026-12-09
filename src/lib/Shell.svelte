@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { app, relayById, addressOf, contactName, strangerName, profileOf, memberName, startConversation, createGroup, markRead, eraseEverything, removeRelay, deleteAccount, pushState, pushEnable, pushDisable, deleteConversation, identity, deepLink, runDiagnostics, listDevices, revokeDevice, refreshManifest, type DeviceRow, type PushState } from './app.svelte'
+  import { app, relayById, addressOf, contactName, strangerName, profileOf, memberName, startConversation, createGroup, markRead, eraseEverything, removeRelay, deleteAccount, pushState, pushEnable, pushDisable, deleteConversation, identity, deepLink, runDiagnostics, listDevices, revokeDevice, refreshManifest, refreshDescriptor, type DeviceRow, type PushState } from './app.svelte'
   import { exportContainer, openContainerFile, applyPayload, groupCount, recoveryPhrase, type RestoreMode } from './backup'
   import { saveVault } from './vault'
   import { createPack, uploadPack, deletePack } from './packs.svelte'
@@ -293,6 +293,10 @@ import { formatSize } from './attachments'
     void refreshPush()
     setCat = null
     relayDialog?.showModal()
+    // §2.2: the Relay pane states what the descriptor advertises, so ask for
+    // a fresh descriptor when the pane opens. A stored descriptor that
+    // predates the capability framework would otherwise show SPT/1 alone.
+    if (relay) void refreshDescriptor(relay, true)
   }
 
   async function togglePush() {

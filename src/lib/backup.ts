@@ -12,7 +12,7 @@
 // This replaces the 1.0-era PBKDF2 export format, whose web and macOS
 // variants could not read each other (audit finding #17).
 import { core } from './core'
-import { CURRENT_STATE_VERSION, emptyVault, type Contact, type Vault } from './types'
+import { CURRENT_STATE_VERSION, emptyVault, type Contact, type Group, type Vault } from './types'
 
 export interface ContainerPayload {
   state_version: number
@@ -83,7 +83,7 @@ export async function exportContainer(vault: Vault, passphrase: string): Promise
   const payload = buildPayload(vault)
   const now = Math.floor(Date.now() / 1000)
   const out = await core<{ container: string }>('backup_write', { profile: 2, passphrase, payload, now })
-  return new Blob([hexToBytes(out.container)], { type: 'application/octet-stream' })
+  return new Blob([hexToBytes(out.container) as BlobPart], { type: 'application/octet-stream' })
 }
 
 /** The recovery phrase for this account, derived from the root seed the

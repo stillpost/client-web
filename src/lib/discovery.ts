@@ -120,7 +120,12 @@ export async function discover(input: string): Promise<Discovery> {
       // what it serves (§13.2 step 3) — never user@<endpoint>.
       const forward = await forwardCheck(rec.serves, host, rec.root)
       if (forward) return { url: forward.url, host: rec.serves, root: rec.root, label: rec.label ?? undefined }
-      return { url: normalizeUrl(input), host: rec.serves, root: rec.root, label: rec.label ?? undefined }
+      // The forward record is required here (§13.2 step 3): without the
+      // identity domain's own record, anyone could claim to serve it.
+      throw new RelayError(
+        'DISCOVERY_MISMATCH',
+        `${host} says it serves ${rec.serves}, but ${rec.serves} does not publish a matching record. Refusing to use it under that address.`,
+      )
     }
   } catch (e) {
     // Disagreement between the two records is a misconfiguration at

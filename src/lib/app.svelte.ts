@@ -15,6 +15,12 @@ import { decodePackBody, encodePackBody, importPack, itemBytes, uploadPack } fro
 const PREKEY_TARGET = 100 // §13.1 target pool
 const PREKEY_LOW_WATER = 20
 const PREKEY_TTL = 14 * 86400
+// §7.1/§7.4: the flagged last-resort prekey's validity. The device rotates
+// it at half-life so a fresh one is always in place before the old lapses.
+const LAST_RESORT_TTL = 24 * 3600
+// Manifest validity for sets this client signs (§6.4 caps it at 30 days; it
+// is refreshed at half-life, §6.3).
+const MANIFEST_VALIDITY = 30 * 86400
 const MESSAGE_TTL = 7 * 86400
 const SYNC_INTERVAL_MS = 5000
 
@@ -194,6 +200,51 @@ async function makePrekeys(id: Identity, n: number): Promise<{ keep: Prekey[]; r
   return { keep, records }
 }
 
+/** One flagged last-resort prekey record (§7.1): a separate keypair with
+ * the label 6 flag set, valid one rotation window. */
+async function makeFlagged(id: Identity): Promise<{ prekey: Prekey; record: string }> {
+  const p = await core<{ seed: string; ski: string; expires_at: number; record: string }>('new_prekey', {
+    identity: id,
+    now: now(),
+    ttl: LAST_RESORT_TTL,
+    last_resort: true,
+  })
+  return { prekey: { seed: p.seed, ski: p.ski, expires_at: p.expires_at, last_resort: true }, record: p.record }
+}
+
+/** Adds the flagged last-resort record to a registration's prekeys — only
+ * for relays advertising DEVICE_REVOCATION (code 2), which also carries §7
+ * (§2.3). Against any other relay the flag would be silently read as an
+ * ordinary one-time prekey. */
+async function addFlagged(prekeys: Awaited<ReturnType<typeof makePrekeys>>, id: Identity, info: RelayInfo): Promise<void> {
+  if (!(info.capabilities ?? []).includes(2)) return
+  const flagged = await makeFlagged(id)
+  prekeys.keep.push(flagged.prekey)
+  prekeys.records.push(flagged.record)
+}
+
+/** SPT/1.1 §7.1/§7.4: every device publishes one flagged last-resort
+ * prekey alongside its one-time pool and rotates it at half-life. The
+ * rotated-out key's private half is retained for MESSAGE_TTL (the letters'
+ * retention window) so letters sealed just before rotation still open
+ * (§7.4); the relay replaces its copy the moment the new record lands. */
+async function ensureLastResort(relay: Relay, id: Identity) {
+  const acct = relay.account!
+  acct.retired = (acct.retired ?? []).filter((r) => now() - (r.dropped_at ?? 0) < MESSAGE_TTL)
+  const flagged = acct.prekeys.find((p) => p.last_resort)
+  if (flagged && flagged.expires_at > now() + LAST_RESORT_TTL / 2) return
+  const made = await makeFlagged(id)
+  // Publish first: committing a key the relay never saw would leave the
+  // device believing it is last-resort-reachable when it is not.
+  await control(id, relay.info, relay.url, Op.prekeyUpload, { records: [made.record] })
+  if (flagged) {
+    acct.retired.push({ ...flagged, dropped_at: now() })
+    acct.prekeys = acct.prekeys.filter((p) => p.ski !== flagged.ski)
+  }
+  acct.prekeys.push(made.prekey)
+  await persist()
+}
+
 /** Creates this identity's account on a relay: device keys only. The
  * account is the keys (§5); the relay never sees them, and no separate
  * authentication credential exists (§8). */
@@ -231,6 +282,9 @@ export async function createAccount(relayId: string, handle: string | null = nul
   // separate probe round is needed here; the form has already probed.
   const { manifest } = await core<{ manifest: string }>('manifest', { identity: id, now: now() })
   const prekeys = await makePrekeys(id, PREKEY_TARGET)
+  // §7.1: a fresh device is last-resort-reachable from its first publish,
+  // on relays that advertise it (capability 2, §2.3).
+  await addFlagged(prekeys, id, relay.info)
   const reg = await control<{ username: string; account_id: string }>(id, relay.info, relay.url, Op.register, {
     username: wanted,
     manifest,
@@ -434,6 +488,9 @@ export async function pairingComplete(p: PairingProbe, onStep?: (text: string) =
 
   onStep?.('Registering this device…')
   const prekeys = await makePrekeys(id, PREKEY_TARGET)
+  // §7.1: a fresh device is last-resort-reachable from its first publish,
+  // on relays that advertise it (capability 2, §2.3).
+  await addFlagged(prekeys, id, p.info)
   const addDevice = async (epoch: number) => {
     const { manifest } = await core<{ manifest: string }>('manifest_at', { identity: id, epoch, now: now() })
     await control(id, p.info, p.url, Op.deviceAdd, { manifest, prekeys: prekeys.records })
@@ -482,6 +539,7 @@ export async function pushState(relayId: string): Promise<PushState> {
   const relay = relayById(relayId)
   if (!relay?.account || !pushSupported() || !relay.info.vapid_public_key) return 'unsupported'
   if (Notification.permission === 'denied') return 'denied'
+  if (relay.pushOff) return 'off'
   const reg = await navigator.serviceWorker.getRegistration()
   const sub = reg ? await reg.pushManager.getSubscription() : null
   return sub ? 'on' : 'off'
@@ -509,6 +567,57 @@ export async function pushEnable(relayId: string) {
     (await reg.pushManager.getSubscription()) ??
     (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapidKeyBytes(relay.info.vapid_public_key) }))
   await control(await identity(), relay.info, relay.url, Op.pushRegister, { subscription: JSON.stringify(sub) })
+  relay.pushOff = false
+  pushEnsured.add(relay.id)
+  await persist()
+}
+
+const pushEnsured = new Set<string>()
+
+function sameKey(a: ArrayBuffer | null, b: BufferSource): boolean {
+  if (!a) return false
+  const x = new Uint8Array(a)
+  const y = b instanceof ArrayBuffer ? new Uint8Array(b) : new Uint8Array((b as ArrayBufferView).buffer)
+  return x.length === y.length && x.every((v, i) => v === y[i])
+}
+
+/** Keeps an enabled push subscription working without the user: once per
+ * session and relay it re-registers the browser's subscription with the
+ * relay (an account re-created on the relay, or a relay whose push key
+ * changed, silently loses it otherwise), and re-subscribes when the relay's
+ * VAPID key no longer matches the one the subscription was made with. Never
+ * prompts, and never touches a relay the user switched off. */
+async function ensurePush(relay: Relay, id: Identity): Promise<void> {
+  if (pushEnsured.has(relay.id) || relay.pushOff || !relay.account) return
+  if (!pushSupported() || !relay.info.vapid_public_key || Notification.permission !== 'granted') return
+  const reg = await navigator.serviceWorker.getRegistration()
+  let sub = reg ? await reg.pushManager.getSubscription() : null
+  if (!reg || !sub) return // never enabled here: stays off until the user turns it on
+  const key = vapidKeyBytes(relay.info.vapid_public_key)
+  if (!sameKey(sub.options.applicationServerKey, key)) {
+    await sub.unsubscribe()
+    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key })
+  }
+  await control(id, relay.info, relay.url, Op.pushRegister, { subscription: JSON.stringify(sub) })
+  pushEnsured.add(relay.id)
+}
+
+/** A letter arrived while the page is hidden: raise a content-free system
+ * notification straight from the page. The relay's push wake-up (§20) shows
+ * the same tag when it fires, so the two collapse into one. */
+function notifyArrival(name: string): void {
+  if (!document.hidden || !pushSupported() || Notification.permission !== 'granted') return
+  void navigator.serviceWorker.ready
+    .then((reg) =>
+      reg.showNotification(name || 'Stillpost', {
+        body: 'New letter',
+        tag: 'stillpost-mail',
+        icon: '/icons/icon-192.png',
+        badge: '/icons/icon-192.png',
+        data: { url: '/' },
+      }),
+    )
+    .catch(() => {})
 }
 
 /** Stops this relay from pinging this device. The browser subscription
@@ -517,6 +626,8 @@ export async function pushDisable(relayId: string) {
   const relay = relayById(relayId)
   if (!relay?.account) return
   await control(await identity(), relay.info, relay.url, Op.pushRegister, {})
+  relay.pushOff = true
+  await persist()
 }
 
 // ---------------------------------------------------------------------------
@@ -1438,17 +1549,25 @@ export async function retry(convId: string, messageId: string) {
  * the address"); a match adopts the advisory fields (capabilities,
  * profile policy, VAPID key) so panes and capability checks reflect
  * reality. */
-export async function refreshDescriptor(relay: Relay) {
+export async function refreshDescriptor(relay: Relay, force = false) {
   const last = relay.descriptorCheckedAt ?? 0
-  if (now() - last < 6 * 3600) return
+  // A stored descriptor with no capabilities field predates the SPT/1.1
+  // capability framework (§2), so its timestamp cannot be trusted: earlier
+  // builds never fetched a new one and still moved the clock. Heal it now
+  // instead of leaving the Relay pane without the SPT/1.1 badge group.
+  const stale = relay.info.capabilities === undefined
+  if (!force && !stale && now() - last < 6 * 3600) return
   try {
     const found = await fetchDescriptor(relay.url)
-    if (found.info.server_id !== relay.id) {
+    if (found.server_id !== relay.id) {
       relay.brokenPin = `This relay presented a different identity than the one you trusted. Stillpost refuses the address until you remove and re-add it.`
       return
     }
-    relay.info = found.info
+    relay.info = found
     relay.descriptorCheckedAt = now()
+    // Persist so the six-hour cadence survives a reload and the relay pane
+    // keeps the advertised capabilities (the SPT/1.1 badge group).
+    await persist()
   } catch {
     /* unreachable this once; the next cadence retries */
   }
@@ -1865,6 +1984,11 @@ interface Opened {
   attachment: Record<string, any> | null
   created_at: number
   prekey_ski: string
+  /** SPT/1.1 §7.3: the sender disclosed sealing to a flagged last-resort
+   * prekey, OR this device opened under its own flagged one — either way
+   * the channel was degraded and the UI must show the notice. */
+  last_resort?: boolean
+  opened_last_resort?: boolean
   reply_to: string | null
 }
 
@@ -1889,6 +2013,7 @@ async function receiveGroupState(relay: Relay, msg: Opened) {
     const live = app.vault.groups[g.id]
     groupEvent(live, `${memberName(by)} added you to “${res.state.name}”. You can see everyone in the member list; verify the people you don't know yet.`, msg.created_at)
     app.vault.conversations[groupConvId(g.id)].unread++
+    notifyArrival(res.state.name)
     await retryHeld()
     return
   }
@@ -2170,6 +2295,10 @@ function startSync() {
   // waiting for the next tick.
   navigator.serviceWorker?.addEventListener('message', (e) => {
     if (e.data?.type === 'stillpost-push') for (const r of app.vault.relays) if (r.account) void syncRelay(r)
+    if (e.data?.type === 'stillpost-push-resub') {
+      pushEnsured.clear()
+      for (const r of app.vault.relays) if (r.account) void syncRelay(r)
+    }
   })
   tick()
   syncTimer = setInterval(tick, SYNC_INTERVAL_MS)
@@ -2242,9 +2371,13 @@ async function handleItems(relay: Relay, id: Identity, items: FetchItem[]) {
         }
         throw new Error('group text for a group this device left')
       }
-      const msg = await core<Opened>('open_peer', { identity: id, item, prekeys: relay.account.prekeys, now: now() })
-      // One-time prekey consumed: delete the private half (§13.2).
-      relay.account.prekeys = relay.account.prekeys.filter((p) => p.ski !== msg.prekey_ski)
+      // §7.2: the open pool is the one-time keys plus the active flagged
+      // key and any rotated-out flagged keys still inside their window.
+      const retired = relay.account.retired?.filter((r) => r.last_resort) ?? []
+      const msg = await core<Opened>('open_peer', { identity: id, item, prekeys: [...relay.account.prekeys, ...retired], now: now() })
+      // One-time prekey consumed: delete the private half (§13.2). The
+      // flagged prekey is reusable (§7.2) and is never consumed.
+      if (!msg.opened_last_resort) relay.account.prekeys = relay.account.prekeys.filter((p) => p.ski !== msg.prekey_ski)
       if (msg.content_type === CT_DEVICE_MIRROR) {
         await applyMirror(relay, msg)
         acks.push(msg.message_id)
@@ -2266,6 +2399,7 @@ async function handleItems(relay: Relay, id: Identity, items: FetchItem[]) {
             at: msg.created_at,
             state: 'sent',
             replyTo: msg.reply_to ?? undefined,
+            degraded: (msg.last_resort || msg.opened_last_resort) || undefined,
             attachment: msg.content_type === 2 && msg.attachment ? remoteAttachment(msg.attachment) : undefined,
           }
           conv.messages.push(stored)
@@ -2327,6 +2461,7 @@ async function handleItems(relay: Relay, id: Identity, items: FetchItem[]) {
         conv.updatedAt = Math.max(conv.updatedAt, msg.created_at)
         delete conv.archivedAt
         if (stored.from === 'them' && (app.selectedConversation !== conv.id || document.hidden)) conv.unread++
+        if (stored.from === 'them') notifyArrival(contactName(contact, relay.id))
         mirrorMessage(relay, contact.accountId, stored, { root: item.sender_root_spki, username: item.sender_username })
       }
       acks.push(msg.message_id)
@@ -2462,8 +2597,10 @@ async function applyMirror(relay: Relay, msg: Opened) {
     conv.messages.sort((a, b) => a.at - b.at)
     conv.updatedAt = Math.max(conv.updatedAt, m.at)
     if (m.attachment) autoFetch(conv.id, m.id)
-    if (m.from === 'them' && (app.selectedConversation !== conv.id || document.hidden)) conv.unread++
-    else if (m.from === 'them') void sendReadReceipt(conv)
+    if (m.from === 'them' && (app.selectedConversation !== conv.id || document.hidden)) {
+      conv.unread++
+      notifyArrival('')
+    } else if (m.from === 'them') void sendReadReceipt(conv)
   }
   if (p.kind === 'msg' && p.message) {
     applyOne({ conv: p.conv!, root: p.root, username: p.username, message: p.message })
@@ -2595,9 +2732,12 @@ async function incomingMessage(_relay: Relay, msg: Opened): Promise<Message> {
   const mine = msg.sender_account_id === myAccount()
   const from = mine ? 'me' as const : 'them' as const
   const state = mine ? 'sent' as const : 'received' as const
-  if (msg.content_type === 1) return { id: msg.message_id, from, text: msg.text ?? '', at: msg.created_at, state, replyTo: msg.reply_to ?? undefined }
+  // SPT/1.1 §7.3: degraded either way — the sender disclosed a flagged
+  // seal, or this device opened under its own flagged prekey.
+  const degraded = (msg.last_resort || msg.opened_last_resort) || undefined
+  if (msg.content_type === 1) return { id: msg.message_id, from, text: msg.text ?? '', at: msg.created_at, state, replyTo: msg.reply_to ?? undefined, degraded }
   if (msg.content_type === 2 && msg.attachment) {
-    return { id: msg.message_id, from, text: msg.text ?? '', at: msg.created_at, state, attachment: remoteAttachment(msg.attachment), replyTo: msg.reply_to ?? undefined }
+    return { id: msg.message_id, from, text: msg.text ?? '', at: msg.created_at, state, attachment: remoteAttachment(msg.attachment), replyTo: msg.reply_to ?? undefined, degraded }
   }
   // Unknown content types are shown as such, never guessed at (§30.3).
   return {
@@ -2811,6 +2951,9 @@ export async function recoverAccount(relayId: string, phrase: string): Promise<R
   const id = await core<Identity>('device_identity', { root_seed: seed })
   app.vault.identity = id
   const prekeys = await makePrekeys(id, PREKEY_TARGET)
+  // §7.1: a fresh device is last-resort-reachable from its first publish,
+  // on relays that advertise it (capability 2, §2.3).
+  await addFlagged(prekeys, id, relay.info)
   let manifest = (await core<{ manifest: string }>('manifest', { identity: id, now: now() })).manifest
   let username = ''
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -2858,6 +3001,26 @@ export async function syncRelay(relay: Relay) {
     await inLane(relay.id, async () => {
       await refreshDescriptor(relay)
       const id = await identity()
+      try {
+        await ensurePush(relay, id)
+      } catch {
+        /* never blocks receiving; the next sync retries */
+      }
+      // §6.3: a lapsed manifest makes the relay refuse everything but
+      // MANIFEST_UPDATE (§6.2), so the refresh must come first or an
+      // account that sat unattended past its validity could never recover.
+      await ensureFreshManifest(relay, id)
+      // SPT/1.1 §7.2: top up the last-resort pool before the lookup
+      // consumes a prekey from every active device.
+      // Only against a relay that advertises DEVICE_REVOCATION (code 2, §2.3:
+      // it also carries §7); a failure here must never block receiving.
+      if ((relay.info.capabilities ?? []).includes(2)) {
+        try {
+          await ensureLastResort(relay, id)
+        } catch {
+          /* the next sync retries */
+        }
+      }
       const res = await control<{ items: FetchItem[]; prekeys_left?: number }>(id, relay.info, relay.url, Op.fetch, { max: 50 })
       await handleItems(relay, id, res.items)
       if (poolNeedsWork(res.prekeys_left, relay)) await replenish(relay, id, true)
@@ -2866,7 +3029,6 @@ export async function syncRelay(relay: Relay) {
       // fetch says nothing about the pool: a lookup consumes a prekey
       // from every active device, so it must never be routine.
       if (res.prekeys_left === undefined) void reconcilePrekeys(relay, id)
-      await ensureFreshManifest(relay, id)
       // SPT/1.1 §12.2: probe the quota once; a relay without the op is
       // not probed again (UNSUPPORTED_OPERATION).
       if (!relay.quota && !quotaUnsupported.has(relay.id)) {
@@ -2933,6 +3095,9 @@ async function reregister(relay: Relay): Promise<void> {
   const id = await identity()
   const { manifest } = await core<{ manifest: string }>('manifest', { identity: id, now: now() })
   const prekeys = await makePrekeys(id, PREKEY_TARGET)
+  // §7.1: a fresh device is last-resort-reachable from its first publish,
+  // on relays that advertise it (capability 2, §2.3).
+  await addFlagged(prekeys, id, relay.info)
   const reg = await control<{ username: string; account_id: string }>(id, relay.info, relay.url, Op.register, {
     username: relay.account!.username,
     manifest,

@@ -69,6 +69,12 @@ export interface Prekey {
   seed: string
   ski: string
   expires_at: number
+  /** SPT/1.1 §7.1: the flagged reusable last-resort prekey. One per
+   * device, rotated every 24 hours; never consumed on open. */
+  last_resort?: boolean
+  /** §7.4: set when a rotated-out flagged key moved aside; its private
+   * half is kept for the letters' retention window, then dropped. */
+  dropped_at?: number
 }
 
 export interface Relay {
@@ -77,9 +83,15 @@ export interface Relay {
   host: string // address host (authority of the relay's base URL)
   info: RelayInfo
   trustedAt: number
+  /** The user switched push off for this relay; the browser subscription may
+   * still exist (other relays share it), so it is never re-registered here. */
+  pushOff?: boolean
   account?: {
     username: string
     prekeys: Prekey[]
+    /** §7.4: rotated-out last-resort prekeys, kept only until letters
+     * sealed to them could no longer arrive (MESSAGE_TTL). */
+    retired?: Prekey[]
     createdAt: number
     // This account's current manifest COSE (hex), kept for the refresh
     // cadence; updated on every successful MANIFEST_UPDATE.
@@ -157,9 +169,10 @@ export interface Message {
   at: number
   state: MessageState
   detail?: string
-  /** Set when this letter was sealed to a recipient's flagged last-resort
-   * prekey (SPT/1.1 §7.3): their one-time pool was empty. Disclosed to the
-   * user under the bubble. */
+  /** Set when this letter travelled over the reduced-secrecy channel
+   * (SPT/1.1 §7.3): sealed to a flagged last-resort prekey (sender side)
+   * or opened under this device's own flagged prekey (receiver side).
+   * Disclosed to the user under the bubble; a sender cannot suppress it. */
   degraded?: boolean
   attachment?: AttachmentRef
   /** Message id (hex) this letter quotes, when it is a reply. */

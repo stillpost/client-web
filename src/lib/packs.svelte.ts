@@ -11,7 +11,7 @@
 // attachment letters with `sticker: true` inside the manifest — old clients
 // render them as plain image attachments (§30.3).
 import { core } from './core'
-import { app } from './app.svelte'
+import { app, identity } from './app.svelte'
 import * as att from './attachments'
 import { getFile } from './vault'
 import type { AttachmentRef, Identity, Relay } from './types'

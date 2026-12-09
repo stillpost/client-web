@@ -72,6 +72,18 @@ async function newerRelease() {
   }
 }
 
+// The browser may replace or expire a push subscription behind our back;
+// tell an open page so it re-registers with the relay, instead of the
+// wake-ups silently stopping.
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil(
+    (async () => {
+      const pages = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+      for (const c of pages) c.postMessage({ type: 'stillpost-push-resub' })
+    })(),
+  )
+})
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
   event.waitUntil(

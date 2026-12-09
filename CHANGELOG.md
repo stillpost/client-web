@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- §7 last-resort delivery: every device publishes one flagged prekey
+  (24 h validity, rotated at half-life, rotated-out keys retained for the
+  letters' window), never consumes it on open, and shows the receiver-side
+  reduced-secrecy notice from its own prekey. Maintenance runs only
+  against relays advertising capability 2.
+- Fixes: manifest refresh/revocation threw (`MANIFEST_VALIDITY` was
+  undefined); descriptor refresh never ran (wrong shape); sticker packs
+  used an unimported `identity`; the manifest is refreshed before the
+  first fetch so a lapsed account recovers (§6.3); §13 reverse-only DNS
+  records are refused without the forward record.
+- Relay pane shows the SPT/1.1 badge group again: a stored descriptor
+  from before the capability framework heals on the next sync (its
+  timestamp could not be trusted), and opening the pane asks for a fresh
+  descriptor, so the advertised capabilities appear without a reload.
+
 - §9 Primary relay: contacts' designated-relay hint is read, verified,
   and honoured; the descriptor refreshes every 6 hours and a changed
   identity refuses the relay outright.
