@@ -23,6 +23,7 @@ jobs:
         run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
       - run: bun install --frozen-lockfile
       - run: SPT_CORE_DIR=$GITHUB_WORKSPACE/protocol sh scripts/build-wasm.sh
+      - run: bun run check
       - run: bun run test
       - run: SPT_CORE_DIR=$GITHUB_WORKSPACE/protocol bun run build
 
