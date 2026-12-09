@@ -1,6 +1,6 @@
 // Bridge to the Rust protocol core (WASM). Every cryptographic and wire
 // decision happens inside the core; this file only moves JSON across.
-import init, { call as rawCall, call_bin as rawCallBin, FileHasher } from '../wasm/stillpost_core.js'
+import init, { call as rawCall, call_bin as rawCallBin, FileHasher } from '../wasm/stillpost.js'
 
 let ready: Promise<unknown> | null = null
 

@@ -7,6 +7,6 @@ set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 core="${SPT_CORE_DIR:-$root/../protocol}"
 (cd "$core" && cargo build -q --lib --target wasm32-unknown-unknown --release)
-wasm-bindgen --target web --out-dir "$root/src/wasm" --out-name stillpost_core \
-  "$core/target/wasm32-unknown-unknown/release/stillpost_core.wasm"
+wasm-bindgen --target web --out-dir "$root/src/wasm" --out-name stillpost \
+  "$core/target/wasm32-unknown-unknown/release/stillpost.wasm"
 ls -la "$root/src/wasm" | awk 'NR>1 {print $5, $9}'
