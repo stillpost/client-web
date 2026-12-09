@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- No changes yet.
+
+## 0.4.1 — 2026-12-10
+
+Stillcode scanning and read state that follows you, plus the Stillpost Protocol 1.1 slices for last-resort delivery, DNS discovery, padding, the primary relay and capability badges.
+
+- Scanner: focuses at the centre when you press Start, then refocuses on a
+  found ring; locates the ring, crops and upscales, averages frames, zooms
+  where the camera allows it, shows read progress as a percentage with a
+  growing green border, and accepts once the code is legible.
+- Read state follows you: read positions travel with the history to a new
+  device and converge while devices are online, so adding a device no
+  longer shows every conversation as unread.
+- Show QR works again (the SVG needed an explicit width); Stillcode and the
+  QR sit on a light card on dark themes.
+- The app version is 0.4.1 and the in-app "what's new" lists it.
+
 - Favicon follows the light/dark scheme on mobile too: PNG favicons per scheme (for browsers that ignore the SVG's media query) and a monochrome icon for Android's themed app icons.
 
 - Dark (Mocha) Open Graph image; PWA manifest colours follow the new logo.
