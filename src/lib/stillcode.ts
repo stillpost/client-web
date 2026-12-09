@@ -13,6 +13,46 @@ export const KIND_ADDRESS = 1
 export const KIND_PAIR = 2
 export const KIND_FINGERPRINT = 3
 export const KIND_VERIFY = 4 // 60 safety-code digits packed into 25 bytes
+export const KIND_PAIR_PACKED = 5 // pairing code as 20 bytes + host (<= 16 bytes)
+
+const B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+
+/** The pairing code (32 Crockford base32 characters, dashes optional) as its
+ * 20 bytes, or null when it is not one. */
+function codeBytes(code: string): Uint8Array | null {
+  const c = code.replace(/[-\s]/g, '').toUpperCase().replace(/O/g, '0').replace(/[IL]/g, '1')
+  if (c.length !== 32) return null
+  let acc = 0
+  let bits = 0
+  const out: number[] = []
+  for (const ch of c) {
+    const v = B32.indexOf(ch)
+    if (v < 0) return null
+    acc = ((acc << 5) | v) & 0xfff
+    bits += 5
+    if (bits >= 8) {
+      bits -= 8
+      out.push((acc >> bits) & 0xff)
+    }
+  }
+  return Uint8Array.from(out)
+}
+
+/** 20 bytes back to the code as shown: eight groups of four. */
+function codeText(b: Uint8Array): string {
+  let acc = 0
+  let bits = 0
+  let s = ''
+  for (const x of b) {
+    acc = ((acc << 8) | x) & 0xfff
+    bits += 8
+    while (bits >= 5) {
+      bits -= 5
+      s += B32[(acc >> bits) & 31]
+    }
+  }
+  return s.match(/.{4}/g)!.join('-')
+}
 
 /** What a verify code's QR carries; a Stillcode carries the same digits. */
 export const VERIFY_PREFIX = 'stillpost:verify:'
@@ -102,7 +142,17 @@ export function chipBytes(id: string): Uint8Array {
 
 export const addressCode = (address: string, s: SealStyle) => stillcodeSvg(KIND_ADDRESS, enc.encode(address), s)
 /** Pairing links are too long for a code; the compact form is `host|code`. */
-export const pairCode = (host: string, code: string, s: SealStyle) => stillcodeSvg(KIND_PAIR, enc.encode(`${host}|${code}`), s)
+export function pairCode(host: string, code: string, s: SealStyle) {
+  const cb = codeBytes(code)
+  const hb = enc.encode(host)
+  if (cb && cb.length === 20 && hb.length <= 16) {
+    const packed = new Uint8Array(20 + hb.length)
+    packed.set(cb)
+    packed.set(hb, 20)
+    return stillcodeSvg(KIND_PAIR_PACKED, packed, s)
+  }
+  return stillcodeSvg(KIND_PAIR, enc.encode(`${host}|${code}`), s)
+}
 
 /** The Stillcode twin of a QR text: `stillpost://<address>`, a pairing link,
  * or a verify code. Throws when the text is not one of those or will not fit
@@ -134,6 +184,11 @@ export async function readStillcode(rgba: Uint8ClampedArray, w: number, h: numbe
   if (!hit) return null
   const bytes = Uint8Array.from(hit.data.match(/../g) ?? [], (x) => parseInt(x, 16))
   if (hit.kind === KIND_VERIFY) return bytes.length === 25 ? `${VERIFY_PREFIX}${BigInt('0x' + hit.data).toString().padStart(60, '0')}` : null
+  if (hit.kind === KIND_PAIR_PACKED) {
+    if (bytes.length < 21) return null
+    const host = dec.decode(bytes.slice(20))
+    return `stillpost://pair?host=${encodeURIComponent(host)}&code=${codeText(bytes.slice(0, 20))}`
+  }
   const text = dec.decode(bytes)
   if (hit.kind === KIND_ADDRESS) return `stillpost://${text}`
   if (hit.kind === KIND_PAIR) {

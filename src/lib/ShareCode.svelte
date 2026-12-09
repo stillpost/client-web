@@ -79,6 +79,13 @@
     line-height: 0;
     padding: 0.5rem 0;
   }
+  /* A QR needs a light quiet zone whatever the theme. */
+  .qr {
+    background: #fff;
+    padding: 0.75rem;
+    border-radius: 0.75rem;
+    line-height: 0;
+  }
   .qr :global(svg) {
     max-width: 100%;
     height: auto;

@@ -75,6 +75,11 @@ for (const text of [`stillpost:verify:${digits}`, `stillpost:verify:${'0'.repeat
   const f2 = frame(await codeForText(text, style), { width: 440, rotate: 77 })
   assert.equal(await readStillcode(f2.rgba, f2.w, f2.h), text, text)
 }
+// the real pairing link (a 32-character code) fits as a packed Stillcode
+const pairText = 'stillpost://pair?host=stillpost.dev&code=M9DK-WYNM-PY2J-GDW8-K3XQ-75BC-DVCJ-BCGR'
+const fp = frame(await codeForText(pairText, style), { width: 440, rotate: 31 })
+assert.equal(await readStillcode(fp.rgba, fp.w, fp.h), pairText, 'packed pairing link')
+
 // too long for a code: the caller falls back to the QR
 await assert.rejects(codeForText('stillpost://' + 'x'.repeat(60) + '@very.long.example.org', style))
 
