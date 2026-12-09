@@ -2,6 +2,7 @@
 // encrypted vault after every mutation.
 import { core, fromHex, now, Op, toHex } from './core'
 import { apiVersion, control, fetchDescriptor, normalizeUrl, RelayError } from './relay'
+import { discover, type Discovery } from './discovery'
 import { applyPayload, buildPayload, type ContainerPayload } from './backup'
 import type { AttachmentRef, AvatarRef, Contact, Conversation, DeviceKeys, Group, GroupMember, GroupState, Identity, Message, Prekey, ProfileView, ReceivingChain, Relay, RelayInfo, SendingChain, Vault } from './types'
 import { emptyVault, CURRENT_STATE_VERSION } from './types'
@@ -131,7 +132,9 @@ export async function inspectRelay(input: string): Promise<{ url: string; info: 
   if (d.root && info.server_id !== d.root) {
     throw new RelayError('UNTRUSTED_SERVER', `The relay at ${new URL(url).host} is not the one the address names. Don't continue unless the relay operator confirms a key change.`)
   }
-  if (d.host && new URL(info.base_url).host !== d.host) {
+  // The base_url check applies only when a record drove the decision;
+  // the 1.0 fallback keeps the descriptor's own host.
+  if (d.root && new URL(info.base_url).host !== d.host) {
     throw new RelayError('UNTRUSTED_SERVER', `The relay's identity document claims a different address domain than its discovery record.`)
   }
   const host = new URL(info.base_url).host

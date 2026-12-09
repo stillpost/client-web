@@ -27,18 +27,33 @@ interface ParsedRecord {
   label?: string
 }
 
-/** Resolves TXT via DNS-over-HTTPS JSON (Cloudflare, then Google — both
- * are untrusted lookups exactly like the OS resolver). Returns one
- * string per TXT record, chunk-joined, or [] on any failure. */
+/** How long one DoH resolver may take before the lookup gives up and
+ * the 1.0 fallback applies. Discovery must never hold up onboarding. */
+const DOH_TIMEOUT_MS = 2500
+
+/** Session cache of lookups, so a relay-add does not re-walk the same
+ * records seconds apart. Entries age out; DNS is not a secret. */
+const lookupCache = new Map<string, { at: number; records: string[] }>()
+const CACHE_TTL_MS = 10 * 60 * 1000
+
+/** Resolves TXT via DNS-over-HTTPS JSON (Cloudflare and Google raced in
+ * parallel — both are untrusted lookups exactly like the OS resolver).
+ * Returns one string per TXT record, chunk-joined, or [] on any
+ * failure or timeout. */
 async function txtRecords(name: string): Promise<string[]> {
-  for (const base of ['https://cloudflare-dns.com/dns-query', 'https://dns.google/resolve']) {
-    try {
+  const cached = lookupCache.get(name)
+  if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.records
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), DOH_TIMEOUT_MS)
+  try {
+    const attempts = ['https://cloudflare-dns.com/dns-query', 'https://dns.google/resolve'].map(async (base) => {
       const res = await fetch(`${base}?name=${encodeURIComponent(name)}&type=TXT`, {
         headers: { accept: 'application/dns-json' },
+        signal: ctl.signal,
       })
-      if (!res.ok) continue
+      if (!res.ok) throw new Error(String(res.status))
       const j = await res.json()
-      if (j.Status !== 0 || !Array.isArray(j.Answer)) continue
+      if (j.Status !== 0 || !Array.isArray(j.Answer)) return []
       return j.Answer.filter((a: { type?: number }) => a.type === 16).map((a: { data?: string }) =>
         // A TXT answer is one or more quoted 255-octet strings; a record
         // longer than one string arrives as `"part1" "part2"`.
@@ -47,9 +62,18 @@ async function txtRecords(name: string): Promise<string[]> {
           .map((s) => s.replace(/^"/, '').replace(/"$/, ''))
           .join(''),
       )
-    } catch {
-      /* the next resolver tries */
+    })
+    const results = await Promise.allSettled(attempts)
+    for (const r of results) {
+      if (r.status === 'fulfilled' && r.value.length > 0) {
+        lookupCache.set(name, { at: Date.now(), records: r.value })
+        return r.value
+      }
     }
+  } catch {
+    /* a timeout or network failure is the 1.0 fallback */
+  } finally {
+    clearTimeout(timer)
   }
   return []
 }

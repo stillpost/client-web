@@ -24,7 +24,6 @@
           type="button"
           class="cap btn-chip"
           class:used={b.used}
-          class:wire
           class:open={open[b.name]}
           role="listitem"
           aria-expanded={!!open[b.name]}
