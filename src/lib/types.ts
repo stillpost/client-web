@@ -95,6 +95,11 @@ export interface Relay {
   }
   lastSync?: number
   syncError?: string
+  /** §2.2 descriptor refresh: last successful re-fetch, unix seconds. */
+  descriptorCheckedAt?: number
+  /** Set when a re-fetched descriptor presents a different server id —
+   * a broken pin. The relay is refused until the user re-trusts it. */
+  brokenPin?: string
   rejected: number // envelopes that failed verification and were discarded
 }
 

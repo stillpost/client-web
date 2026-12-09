@@ -649,8 +649,12 @@ async function ingestProfile(relay: Relay, c: Contact, record?: string | null) {
   // The preferred relay (§15.1), when the signed profile carries one.
   const primary = (p.records as Record<string, string>)['relay.primary']
   if (typeof primary === 'string') {
-    const at = primary.lastIndexOf('@')
-    if (at > 0) c.primaryRelay = { serverId: primary.slice(0, at), host: primary.slice(at + 1) }
+    // §9: split on the first @; a malformed value is ignored — the
+    // designation is advisory (§9.2), never an error.
+    const at = primary.indexOf('@')
+    if (at === 97 && /^[0-9a-fA-F]{96}$/.test(primary.slice(0, at)) && primary.length > 97) {
+      c.primaryRelay = { serverId: primary.slice(0, at).toLowerCase(), host: primary.slice(at + 1) }
+    }
   }
   if (avatar && !view.avatarUrl) void loadAvatar(relay, c.accountId, avatar)
 }
@@ -1406,7 +1410,31 @@ export async function retry(convId: string, messageId: string) {
   await deliver(relay, contact, m)
 }
 
+/** §2.2 descriptor refresh: the descriptor is a living document. Re-fetch
+ * each trusted relay's descriptor at most every six hours. A changed
+ * server id is a broken pin — the relay is refused outright (the pane's
+ * own promise: "if it ever presents a different key, Stillpost refuses
+ * the address"); a match adopts the advisory fields (capabilities,
+ * profile policy, VAPID key) so panes and capability checks reflect
+ * reality. */
+export async function refreshDescriptor(relay: Relay) {
+  const last = relay.descriptorCheckedAt ?? 0
+  if (now() - last < 6 * 3600) return
+  try {
+    const found = await fetchDescriptor(relay.url)
+    if (found.info.server_id !== relay.id) {
+      relay.brokenPin = `This relay presented a different identity than the one you trusted. Stillpost refuses the address until you remove and re-add it.`
+      return
+    }
+    relay.info = found.info
+    relay.descriptorCheckedAt = now()
+  } catch {
+    /* unreachable this once; the next cadence retries */
+  }
+}
+
 async function deliver(relay: Relay, contact: Contact, m: Message) {
+  if (relay.brokenPin) throw new Error(relay.brokenPin)
   try {
     const id = await identity()
     const username = contact.addresses[relay.id]
@@ -2800,9 +2828,11 @@ export async function recoverAccount(relayId: string, phrase: string): Promise<R
 
 export async function syncRelay(relay: Relay) {
   if (!relay.account || syncing.has(relay.id)) return
+  if (relay.brokenPin) return
   syncing.add(relay.id)
   try {
     await inLane(relay.id, async () => {
+      await refreshDescriptor(relay)
       const id = await identity()
       const res = await control<{ items: FetchItem[]; prekeys_left?: number }>(id, relay.info, relay.url, Op.fetch, { max: 50 })
       await handleItems(relay, id, res.items)

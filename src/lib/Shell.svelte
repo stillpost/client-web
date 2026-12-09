@@ -453,7 +453,8 @@ import { formatSize } from './attachments'
         <button class="relay-name" onclick={openRelayDetails}>
           <span class="host">{relay.host}</span>
           <span class="sub">
-            {#if relay.syncError}<span class="warn">Can't reach relay</span>
+            {#if relay.brokenPin}<span class="warn">Relay identity changed</span>
+            {:else if relay.syncError}<span class="warn">Can't reach relay</span>
             {:else if relay.account}Relay details
             {:else}No account yet{/if}
           </span>
@@ -823,7 +824,7 @@ import { formatSize } from './attachments'
               <div><dt>Last checked</dt><dd>{relay.lastSync ? formatWhen(relay.lastSync, true) : 'Not yet'}</dd></div>
               {#if relay.rejected}<div><dt>Discarded letters</dt><dd class="tabular warn">{relay.rejected} failed verification</dd></div>{/if}
             </dl>
-            {#if relay.syncError}<p class="error">{relay.syncError}</p>{/if}
+            {#if relay.brokenPin}<p class="error">{relay.brokenPin}</p>{:else if relay.syncError}<p class="error">{relay.syncError}</p>{/if}
           {:else if cat === 'diagnostics'}
             <h3 class="set-title">Diagnostics</h3>
             <p class="muted small">
