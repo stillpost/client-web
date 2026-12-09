@@ -1,6 +1,6 @@
 /** The running web client's version. Bump it together with
  * `public/changelog.json` so the update prompt can name the release. */
-export const APP_VERSION = '0.4.0'
+export const APP_VERSION = '0.4.1'
 
 /** True when a is a newer release than b. Versions are x.y.z strings;
  * numeric parts compare numerically, so 0.2.10 > 0.2.9. */

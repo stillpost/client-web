@@ -1,6 +1,18 @@
 {
-  "version": "0.4.0",
+  "version": "0.4.1",
   "entries": [
+    {
+      "version": "0.4.1",
+      "date": "2026-12-10",
+      "title": "Stillcode, and unread that follows you",
+      "items": [
+        "Stillcode: a scannable circular code in the shape of the Stillpost mark now carries addresses, pairing links and safety codes. The QR is one tap away.",
+        "The scanner finds a code that is blurry, tilted or washed out, zooms and refocuses where the camera allows it, and shows how much it has read as a growing green border.",
+        "Adding a device no longer marks every conversation unread: read positions travel with your history and stay in step while your devices are online.",
+        "The Mac names your own chat \"You\", as the web does.",
+        "A new logo and icons, a favicon that follows the light or dark theme, and a QR that shows again on dark themes."
+      ]
+    },
     {
       "version": "0.4.0",
       "date": "2026-12-09",
