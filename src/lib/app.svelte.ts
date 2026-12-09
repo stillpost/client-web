@@ -997,8 +997,9 @@ export async function safetyCode(contactId: string): Promise<string> {
 export function markRead(convId: string) {
   const c = app.vault.conversations[convId]
   const tail = c?.messages[c.messages.length - 1]
+  const advanced = !!(c && tail && tail.at > (c.readUntil ?? 0))
   if (c && tail) c.readUntil = Math.max(c.readUntil ?? 0, tail.at)
-  if (c && c.unread) {
+  if (c && (c.unread || advanced)) {
     c.unread = 0
     void persist()
     const relay = relayById(c.relayId)
@@ -2679,7 +2680,34 @@ async function serveSyncReq(relay: Relay, since: number) {
 
 /** Asks the account's other devices for everything this one lacks (§15.9).
  * Runs once per relay per session, shortly after the first sync. */
+const readsSent = new Map<string, string>()
+let readSyncTimer: ReturnType<typeof setInterval> | undefined
+
+/** Sends this device's read watermarks to the account's other devices.
+ * Watermarks only move forward and a receiver keeps the larger, so this is
+ * safe to repeat; it is skipped when nothing changed since the last send. */
+async function broadcastReads(relay: Relay, force = false) {
+  if (!relay.account) return
+  const reads: { conv: string; at: number }[] = []
+  for (const conv of Object.values(app.vault.conversations)) {
+    if (conv.relayId !== relay.id || !conv.contactId) continue
+    const at = readWatermark(conv)
+    if (at > 0) reads.push({ conv: conv.contactId, at })
+  }
+  const key = JSON.stringify(reads)
+  if (!reads.length || (!force && readsSent.get(relay.id) === key)) return
+  readsSent.set(relay.id, key)
+  for (let i = 0; i < reads.length; i += 100) await mirror(relay, { kind: 'read', reads: reads.slice(i, i + 100) })
+}
+
 function requestBackfill(relay: Relay) {
+  // read state meets in the middle: say how far this device has read now,
+  // and keep saying it while the app is open, so two devices that are online
+  // together converge even when a live read event was missed (mirrors are never retried)
+  void broadcastReads(relay, true)
+  readSyncTimer ??= setInterval(() => {
+    for (const r of app.vault.relays) void broadcastReads(r)
+  }, 5 * 60_000)
   const since = relay.account?.mirrorSince ?? 0
   relay.account!.mirrorSince = now()
   void persist()

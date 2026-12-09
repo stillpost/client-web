@@ -110,7 +110,10 @@ class SealAssist {
           }
         }
       }
-      void this.aim(video, ring, vw, vh)
+      // Legible enough (about half the cells clear): stop touching the camera, because
+      // every zoom or focus change blurs the frame we are about to read.
+      if (this.prog >= 0.5) this.guide.note(`Reading ${Math.round(this.prog * 100)}%: hold steady`)
+      else void this.aim(video, ring, vw, vh)
     } catch {
       /* a bad frame is normal */
     }
