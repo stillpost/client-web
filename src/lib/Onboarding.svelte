@@ -2,9 +2,54 @@
   import { untrack } from 'svelte'
   import Postmark from './Postmark.svelte'
   import RelaySetup from './RelaySetup.svelte'
+  import { recoverAccount } from './app.svelte'
 
-  let { onDone, onPair, resumeRelay = null }: { onDone: () => void; onPair?: () => void; resumeRelay?: string | null } = $props()
+  let {
+    onDone,
+    onPair,
+    resumeRelay = null,
+  }: { onDone: () => void; onPair?: () => void; resumeRelay?: string | null } = $props()
   let started = $state(untrack(() => resumeRelay) !== null)
+  let pickRelay = $state(false)
+  let recovering = $state(false)
+  let phraseTarget = $state('')
+  let phrase = $state('')
+  let busy = $state(false)
+  let error = $state('')
+  let note = $state('')
+
+  function startRecover(relayId: string) {
+    pickRelay = false
+    recovering = true
+    phraseTarget = relayId
+  }
+
+  function cancelRecover() {
+    recovering = false
+    phrase = ''
+    error = ''
+    note = ''
+  }
+
+  async function recover() {
+    if (!phraseTarget || busy) return
+    busy = true
+    error = ''
+    note = ''
+    try {
+      const res = await recoverAccount(phraseTarget, phrase)
+      if (res.restored) {
+        note = `Recovered @${res.username} with your contacts and settings.`
+      } else {
+        note = `Recovered @${res.username}. This account's sync slot held nothing, so contacts and settings start empty — you can import a backup file from Settings.`
+      }
+      setTimeout(onDone, 1600)
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    } finally {
+      busy = false
+    }
+  }
 </script>
 
 <main class="onboarding">
@@ -25,7 +70,31 @@
   </section>
 
   <section class="panel">
-    {#if started}
+    {#if recovering}
+      <div class="start">
+        <h2>Recover your account</h2>
+        <p class="muted">
+          Enter the 24-word recovery phrase you saved when the account was created. Your keys are rebuilt from it on
+          this device; nothing is sent anywhere until you continue.
+        </p>
+        <textarea
+          class="phrase"
+          rows="4"
+          bind:value={phrase}
+          placeholder="24 words, separated by spaces"
+          spellcheck="false"
+          autocomplete="off"
+        ></textarea>
+        {#if error}<p class="err">{error}</p>{/if}
+        {#if note}<p class="ok">{note}</p>{/if}
+        <button class="btn" disabled={busy || phrase.trim().split(/\s+/).length !== 24} onclick={recover}>
+          {busy ? 'Recovering…' : 'Recover'}
+        </button>
+        <button class="btn quiet" disabled={busy} onclick={cancelRecover}>Back</button>
+      </div>
+    {:else if pickRelay}
+      <RelaySetup onDone={onDone} onRecover={startRecover} />
+    {:else if started}
       <RelaySetup {onDone} startAt={resumeRelay} />
     {:else}
       <div class="start">
@@ -34,6 +103,10 @@
           You'll pick a relay, check its identity, then create your account there. It takes about a minute.
         </p>
         <button class="btn" onclick={() => (started = true)}>Add a relay</button>
+        <button class="btn quiet" onclick={() => (pickRelay = true)}>I have a recovery phrase</button>
+        <p class="muted small hint">
+          Lost every device? Your phrase plus your relay's address brings the account back, contacts included.
+        </p>
         {#if onPair}
           <button class="btn quiet" onclick={onPair}>Use another device</button>
           <p class="muted small hint">Already have Stillpost on a phone or computer? Pair this one with a code from it.</p>
@@ -117,6 +190,26 @@
   .hint {
     font-size: var(--t-sm);
     margin-top: -0.4rem;
+  }
+  .phrase {
+    width: 100%;
+    resize: vertical;
+    font-family: var(--mono, ui-monospace, monospace);
+    font-size: var(--t-sm);
+    line-height: 1.6;
+    padding: 0.7rem 0.9rem;
+    border-radius: var(--radius-s);
+    border: 1px solid var(--rule);
+    background: var(--base, transparent);
+    color: inherit;
+  }
+  .err {
+    color: var(--red, #b3455a);
+    font-size: var(--t-sm);
+  }
+  .ok {
+    color: var(--patina);
+    font-size: var(--t-sm);
   }
   @media (max-width: 860px) {
     .onboarding {

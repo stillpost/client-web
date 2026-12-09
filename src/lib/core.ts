@@ -59,6 +59,9 @@ export const Op = {
   accountDelete: 21,
   /** SPT/1.1 §5.1: publish the complete root-signed manifest set. */
   manifestUpdate: 22,
+  /** SPT/1.1 §8: Note-to-Self sync slot (the backup container). */
+  syncPut: 23,
+  syncGet: 24,
 } as const
 
 const HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'))

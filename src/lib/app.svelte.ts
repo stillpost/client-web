@@ -2,6 +2,7 @@
 // encrypted vault after every mutation.
 import { core, fromHex, now, Op, toHex } from './core'
 import { apiVersion, control, fetchDescriptor, normalizeUrl, RelayError } from './relay'
+import { applyPayload, buildPayload, type ContainerPayload } from './backup'
 import type { AttachmentRef, AvatarRef, Contact, Conversation, DeviceKeys, Group, GroupMember, GroupState, Identity, Message, Prekey, ProfileView, ReceivingChain, Relay, RelayInfo, SendingChain, Vault } from './types'
 import { emptyVault, CURRENT_STATE_VERSION } from './types'
 import { deleteFile, eraseVault, getFile, loadVault, saveVault } from './vault'
@@ -2683,6 +2684,120 @@ async function ensureFreshManifest(relay: Relay, id: Identity): Promise<void> {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Note-to-Self sync (SPT/1.1 §8): the backup container lives in the
+// account's own slot on the relay, so a fresh install holding the recovery
+// phrase can pull it back (§8.7).
+// ---------------------------------------------------------------------------
+
+/** True when this relay advertises NOTE_TO_SELF_SYNC (capability 1, §8.1). */
+function hasSync(relay: Relay): boolean {
+  return (relay.info.capabilities ?? []).includes(1)
+}
+
+const containerSyncedAt = new Map<string, number>()
+
+/** §8.6: refresh the account's sync slot with a fresh container snapshot,
+ * debounced to at most one write per 60 s and only when the relay
+ * advertises the capability. Never fatal: a failed write just means the
+ * cloud-side recovery point stays one step older. */
+async function syncContainer(relay: Relay, id: Identity): Promise<void> {
+  if (!hasSync(relay) || !relay.account) return
+  const last = containerSyncedAt.get(relay.id) ?? 0
+  if (now() - last < 60) return
+  containerSyncedAt.set(relay.id, now())
+  try {
+    const payload = buildPayload($state.snapshot(app.vault))
+    relay.account.syncGen = await putContainer(relay, id, (relay.account.syncGen ?? 0) + 1, payload)
+    await persist()
+  } catch {
+    /* the next sync retries; recovery falls back to a manual import */
+  }
+}
+
+/** One SYNC_PUT with the §8.4 rebase: on SYNC_CONFLICT, fetch the current
+ * generation, write at the next free one, and retry once. */
+async function putContainer(relay: Relay, id: Identity, gen: number, payload: ContainerPayload): Promise<number> {
+  try {
+    const { container } = await core<{ container: string }>('backup_write', {
+      profile: 1, seed: id.root_seed, payload, now: now(), generation: gen,
+    })
+    const stored = await control<{ generation: number }>(id, relay.info, relay.url, Op.syncPut, {
+      generation: gen, blob: container,
+    })
+    return stored.generation
+  } catch (e) {
+    if (!(e instanceof RelayError) || e.status !== 'SYNC_CONFLICT') throw e
+    const got = await control<{ generation: number }>(id, relay.info, relay.url, Op.syncGet, {})
+    const next = got.generation + 1
+    const { container } = await core<{ container: string }>('backup_write', {
+      profile: 1, seed: id.root_seed, payload, now: now(), generation: next,
+    })
+    const stored = await control<{ generation: number }>(id, relay.info, relay.url, Op.syncPut, {
+      generation: next, blob: container,
+    })
+    return stored.generation
+  }
+}
+
+export interface RecoverResult {
+  username: string
+  /** True when the sync slot held a readable container and it was applied. */
+  restored: boolean
+}
+
+/** §8.7 fresh-install recovery: the 24-word phrase plus the relay address.
+ * Derives the root seed from the phrase, joins the account as a new device
+ * (retrying at the tombstone-disclosed minimum epoch), pulls the container
+ * from the sync slot, and restores contacts and settings. An empty or
+ * unreadable slot still leaves a working account (§8.7 step 6). */
+export async function recoverAccount(relayId: string, phrase: string): Promise<RecoverResult> {
+  const relay = relayById(relayId)
+  if (!relay) throw new Error('Unknown relay.')
+  const clean = phrase.trim().toLowerCase().replace(/\s+/g, ' ')
+  const { seed } = await core<{ seed: string }>('backup_seed_from_phrase', { phrase: clean })
+  const id = await core<Identity>('device_identity', { root_seed: seed })
+  app.vault.identity = id
+  const prekeys = await makePrekeys(id, PREKEY_TARGET)
+  let manifest = (await core<{ manifest: string }>('manifest', { identity: id, now: now() })).manifest
+  let username = ''
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const reg = await control<{ username: string; account_id: string }>(id, relay.info, relay.url, Op.register, {
+        username: '', manifest, prekeys: prekeys.records,
+      })
+      if (reg.account_id !== id.account_id) throw new Error('The relay registered a different account than this device holds. Aborted.')
+      username = reg.username
+      break
+    } catch (e) {
+      const min = e instanceof RelayError ? (e.detail as { min_epoch?: number } | undefined)?.min_epoch : undefined
+      if (attempt === 0 && typeof min === 'number' && min > 1) {
+        // The tombstone refusal disclosed the minimum epoch; retry there.
+        manifest = (await core<{ manifest: string }>('manifest', { identity: id, now: now(), epoch: min })).manifest
+        continue
+      }
+      app.vault.identity = undefined
+      throw e
+    }
+  }
+  relay.account = { username, prekeys: prekeys.keep, createdAt: now(), manifest, syncGen: 0 }
+  await persist()
+  let restored = false
+  try {
+    const got = await control<{ generation: number; blob: string }>(id, relay.info, relay.url, Op.syncGet, {})
+    relay.account.syncGen = got.generation
+    const { payload } = await core<{ payload: ContainerPayload }>('backup_open', { container: got.blob, seed })
+    const contacts = applyPayload($state.snapshot(app.vault), payload, 'replace').contacts
+    app.vault.contacts = contacts
+    await persist()
+    restored = true
+  } catch {
+    /* bare account: identity and username still recovered (§8.7) */
+  }
+  void syncRelay(relay)
+  return { username, restored }
+}
+
 export async function syncRelay(relay: Relay) {
   if (!relay.account || syncing.has(relay.id)) return
   syncing.add(relay.id)
@@ -2698,6 +2813,7 @@ export async function syncRelay(relay: Relay) {
       // from every active device, so it must never be routine.
       if (res.prekeys_left === undefined) void reconcilePrekeys(relay, id)
       await ensureFreshManifest(relay, id)
+      await syncContainer(relay, id)
     })
     relay.lastSync = now()
     relay.syncError = undefined

@@ -13,7 +13,7 @@ export const CAPABILITY_NAMES: Record<number, string> = {
 }
 
 /** Capability codes this client implements. Grows as slices land. */
-export const CLIENT_CAPABILITIES = [2]
+export const CLIENT_CAPABILITIES = [1, 2]
 
 export function capabilityName(code: number): string {
   return CAPABILITY_NAMES[code] ?? `capability ${code}`
