@@ -5,7 +5,7 @@
   import { app, pairingProbe, pairingStart, pairingComplete, type PairingProbe, type PairingStart } from './app.svelte'
   import Fingerprint from './Fingerprint.svelte'
   import { RelayError } from './relay'
-  import { qrWithMark } from './qr'
+  import ShareCode from './ShareCode.svelte'
   import { parsePairPayload, scanQr } from './qrscan'
 
   let {
@@ -219,7 +219,7 @@
           <span class="label">Relay the account lives on</span>
           <input class="field" bind:value={host} placeholder="stillpost.dev" autocomplete="url" spellcheck="false" />
         </label>
-        <div class="qr">{@html showLink ? qrWithMark(showLink, { pixelSize: 6, border: 2 }) : ''}</div>
+        <ShareCode text={showLink} size={220} pixelSize={6} label="Pairing code" />
         <p class="code-groups tabular">{shown.code}</p>
         <p class="muted small">Waiting for {host.trim()} — {Math.max(0, Math.ceil(showLeft / 60))} minutes left. The relay sees only a hash of this code.</p>
         {#if error}<p class="error" role="alert">{error}</p>{/if}

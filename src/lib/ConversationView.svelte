@@ -10,7 +10,9 @@
   import AttachmentView from './AttachmentView.svelte'
   import Gallery from './Gallery.svelte'
   import { renderMarkdown, onMarkdownClick } from './markdown'
-  import { qrWithMark } from './qr'
+  import ShareCode from './ShareCode.svelte'
+  import { scanQr } from './qrscan'
+  import { VERIFY_PREFIX } from './stillcode'
   import { dayLabel, formatTime, formatWhen } from './time'
   import { now } from './core'
 
@@ -27,7 +29,6 @@
   let scanNote = $state('')
   let scanVideo = $state<HTMLVideoElement>()
   let scanStream: MediaStream | null = null
-  const VERIFY_PREFIX = 'stillpost:verify:'
   const verifyLink = $derived(code ? `${VERIFY_PREFIX}${code.replace(/ /g, '')}` : '')
   let contactDialog = $state<HTMLDialogElement>()
   let fwdDialog = $state<HTMLDialogElement>()
@@ -156,29 +157,15 @@
   async function startVerifyScan() {
     scanning = true
     scanNote = ''
+    await new Promise((r) => setTimeout(r, 60)) // let the <video> mount
     try {
-      scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
-      await new Promise((r) => setTimeout(r, 60)) // let the <video> mount
-      if (scanVideo) {
-        scanVideo.srcObject = scanStream
-        await scanVideo.play()
-      }
-      const det = new (window as any).BarcodeDetector({ formats: ['qr_code'] })
-      const tick = async () => {
-        if (!scanning || !scanVideo) return
-        try {
-          const found = await det.detect(scanVideo)
-          const raw = found[0]?.rawValue as string | undefined
-          if (raw) return onVerifyScan(raw)
-        } catch {
-          /* transient decoder hiccups are normal between frames */
-        }
-        setTimeout(tick, 250)
-      }
-      void tick()
+      if (!scanVideo) throw new Error('No camera available on this device.')
+      const raw = await scanQr(scanVideo, (r) => r.startsWith(VERIFY_PREFIX) || /^\d{60}$/.test(r.trim()), () => !scanning)
+      scanning = false
+      await onVerifyScan(raw)
     } catch (e) {
-      stopVerifyScan()
-      scanNote = e instanceof Error && e.name === 'NotAllowedError' ? 'Camera access was declined.' : 'No camera available on this device.'
+      scanning = false
+      if (!(e instanceof Error && e.message === 'cancelled')) scanNote = e instanceof Error ? e.message : 'No camera available on this device.'
     }
   }
 
@@ -525,7 +512,7 @@
     <h2>Compare safety codes</h2>
     <div class="pair">
       <figure>
-        <Postmark id={app.vault.identity?.account_id ?? ''} size={64} />
+        <Postmark id={app.vault.identity?.account_id ?? ''} size={64} self />
         <figcaption>You</figcaption>
       </figure>
       <svg class="link" viewBox="0 0 40 8" aria-hidden="true"><path d="M0 4h40" stroke="currentColor" stroke-width="1.5" stroke-dasharray="3 3" /></svg>
@@ -544,7 +531,7 @@
     {#if scanNote}<p class="scan-note" class:bad={scanNote.includes("don't match")} role="status">{scanNote}</p>{/if}
     <div class="qr-row">
       {#if showQr}
-        <div class="qr">{@html qrWithMark(verifyLink, { pixelSize: 5, border: 2 })}</div>
+        <ShareCode text={verifyLink} size={200} pixelSize={5} label="Your safety code" />
       {/if}
       {#if scanning}
         <video class="scan-video" bind:this={scanVideo} muted playsinline></video>
@@ -552,7 +539,7 @@
     </div>
     <div class="row">
       {#if !verified}
-        <button class="btn quiet" onclick={() => (showQr = !showQr)}>{showQr ? 'Hide my QR' : 'Show my code as QR'}</button>
+        <button class="btn quiet" onclick={() => (showQr = !showQr)}>{showQr ? 'Hide my code' : 'Show my code to scan'}</button>
         {#if !scanning}
           <button class="btn quiet" onclick={startVerifyScan}>Scan their code</button>
         {:else}

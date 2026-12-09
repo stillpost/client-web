@@ -3,7 +3,7 @@
   // as a QR and typed groups, approve the requesting device, seal the account
   // root to it. The relay sees only H(secret) and opaque sealed blobs.
   import { onMount } from 'svelte'
-  import { qrWithMark } from './qr'
+  import ShareCode from './ShareCode.svelte'
   import {
     pairingStart,
     pairingKey,
@@ -29,7 +29,6 @@
   let adopted = $state(false)
   let error = $state('')
   let start = $state<PairingStart | null>(null)
-  let qr = $state('')
   let link = $state('')
   let request = $state<PairingRequestInfo | null>(null)
   let requestBlob = $state('')
@@ -72,7 +71,6 @@
       left = 600
       const host = relay?.host ?? ''
       link = `stillpost://pair?host=${host}&code=${start.code}`
-      qr = qrWithMark(link, { pixelSize: 6, border: 2 })
       phase = 'waiting'
       void poll()
     } catch (e) {
@@ -233,7 +231,7 @@
         {/if}
       </p>
       <div class="code-card">
-        <div class="qr" aria-label="Pairing QR code">{@html qr}</div>
+        <ShareCode text={link} size={220} pixelSize={6} label="Pairing code" />
         <div class="groups" role="img" aria-label="Pairing code {start.code}">
           {#each codeGroups as g, i (i)}<span class="group tabular">{g}</span>{/each}
         </div>
@@ -314,11 +312,6 @@
     border: 1px solid var(--rule-strong);
     border-radius: var(--radius-s);
     background: var(--sheet);
-  }
-  .qr :global(svg) {
-    display: block;
-    width: 11rem;
-    height: 11rem;
   }
   .groups {
     display: grid;

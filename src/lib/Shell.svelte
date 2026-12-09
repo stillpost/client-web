@@ -4,10 +4,10 @@
   import { saveVault } from './vault'
   import { createPack, uploadPack, deletePack } from './packs.svelte'
   import ContextMenu from './ContextMenu.svelte'
-  import { qrWithMark } from './qr'
   import type { Relay } from './types'
   import { APP_VERSION } from './version'
   import Postmark from './Postmark.svelte'
+  import ShareCode from './ShareCode.svelte'
   import Avatar from './Avatar.svelte'
   import ProfileEditor from './ProfileEditor.svelte'
   import Fingerprint from './Fingerprint.svelte'
@@ -672,9 +672,9 @@ import { formatSize } from './attachments'
             <p class="label">Your address</p>
             <button class="mine" onclick={copyAddress}><span>{addressOf(relay)}</span><span class="copy">{copied ? 'Copied' : 'Copy'}</span></button>
             <details class="share-qr">
-              <summary class="muted small">Show a QR to scan</summary>
-              <div class="qr" aria-label="Your address as a QR code">{@html qrWithMark(`stillpost://${addressOf(relay)}`, { pixelSize: 4, border: 2 })}</div>
-              <p class="muted small">Scanning opens Stillpost on a device that has it; the plain address works everywhere.</p>
+              <summary class="muted small">Show a code to scan</summary>
+              <ShareCode text={`stillpost://${addressOf(relay)}`} size={200} pixelSize={4} label="Your address" />
+              <p class="muted small">Scan it with another Stillpost. The Stillcode is Stillpost's own code, in the shape of the mark; the QR is for any camera app, and the plain address works everywhere.</p>
             </details>
           {:else if cat === 'devices'}
             <h3 class="set-title">Devices</h3>

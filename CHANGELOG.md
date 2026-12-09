@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- New logo, wordmark, icons (favicon, PWA, maskable, touch icon) and Open
+  Graph image, all from `protocol/assets/logo`.
+- Stillcode: addresses, device-pairing links and safety codes are shown as
+  a Stillcode by default, with "Show QR instead" (and a QR when the text is
+  too long). The camera scanners read both. Identity postmarks are now Seal
+  Code chips of the account's fingerprint. Safety-code scanning uses the
+  shared scanner (works without `BarcodeDetector`).
+
 - Capability 1 shows as `ACCOUNT_SYNC` (was `NOTE_TO_SELF_SYNC`): the relay
   slot holds the account's encrypted container, not just your own letters.
 

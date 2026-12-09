@@ -4,9 +4,32 @@
 // <video> element and the stream; this module only turns frames into
 // payloads.
 import jsQR from 'jsqr'
+import { readStillcode } from './stillcode'
 
-/** Grabs one frame from a playing <video> and tries to decode a QR.
- * Returns the payload or null. */
+/** Tries a Stillcode on the current frame (downscaled: the codec needs far
+ * less than a camera's full resolution). */
+async function readSeal(video: HTMLVideoElement): Promise<string | null> {
+  const vw = video.videoWidth
+  const vh = video.videoHeight
+  if (!vw || !vh) return null
+  const k = Math.min(1, 800 / Math.max(vw, vh))
+  const w = Math.round(vw * k)
+  const h = Math.round(vh * k)
+  const canvas = document.createElement('canvas')
+  canvas.width = w
+  canvas.height = h
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+  ctx.drawImage(video, 0, 0, w, h)
+  try {
+    return await readStillcode(ctx.getImageData(0, 0, w, h).data, w, h)
+  } catch {
+    return null
+  }
+}
+
+/** Grabs one frame from a playing <video> and tries to decode a QR or a
+ * Stillcode. Returns the payload (a Stillcode yields the same text its QR
+ * twin would) or null. */
 export async function readFrame(video: HTMLVideoElement, detector?: any): Promise<string | null> {
   if (detector) {
     try {
@@ -16,7 +39,7 @@ export async function readFrame(video: HTMLVideoElement, detector?: any): Promis
     } catch {
       /* transient decoder hiccups are normal between frames */
     }
-    return null
+    return readSeal(video)
   }
   const w = video.videoWidth
   const h = video.videoHeight
@@ -28,7 +51,7 @@ export async function readFrame(video: HTMLVideoElement, detector?: any): Promis
   ctx.drawImage(video, 0, 0)
   const img = ctx.getImageData(0, 0, w, h)
   const hit = jsQR(img.data, w, h, { inversionAttempts: 'dontInvert' })
-  return hit?.data ?? null
+  return hit?.data ?? (await readSeal(video))
 }
 
 /** Opens the camera and decodes QR frames until one matches `accept`, the

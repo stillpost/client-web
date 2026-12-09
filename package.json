@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json",
-    "test": "node test/sframe.test.ts && node test/markdown.test.ts",
+    "test": "node test/sframe.test.ts && node test/markdown.test.ts && bun test/stillcode.test.ts",
     "prebuild": "sh scripts/build-wasm.sh"
   },
   "devDependencies": {
