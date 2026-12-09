@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Dark (Mocha) Open Graph image; PWA manifest colours follow the new logo.
+
 - New logo, wordmark, icons (favicon, PWA, maskable, touch icon) and Open
   Graph image, all from `protocol/assets/logo`.
 - Stillcode: addresses, device-pairing links and safety codes are shown as
