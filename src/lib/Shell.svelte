@@ -816,7 +816,7 @@ import { formatSize } from './attachments'
             <p class="label">Fingerprint</p>
             <Fingerprint hex={relay.info.root_fingerprint} />
             <p class="label" style="margin-top:10px">Protocol</p>
-            <ProtocolBadges caps={relay.info.capabilities} showClient />
+            <ProtocolBadges caps={relay.info.capabilities} />
             <dl class="facts">
               <div><dt>One-time keys ready</dt><dd class="tabular">{relay.account.prekeys.length}</dd></div>
               <div><dt>Running</dt><dd class="tabular">{APP_VERSION}</dd></div>

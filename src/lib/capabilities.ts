@@ -19,21 +19,21 @@ export function capabilityName(code: number): string {
   return CAPABILITY_NAMES[code] ?? `capability ${code}`
 }
 
-/** Relay badges: the wire identifier plus each advertised capability. */
-export function relayBadges(caps?: number[]): string[] {
-  const badges = [WIRE_ID]
-  for (const c of caps ?? []) badges.push(capabilityName(c))
-  return badges
+/** One badge in a relay's row: the wire identifier or a capability chip. */
+export interface RelayBadge {
+  name: string
+  /** The wire identifier itself (no icon). */
+  wire: boolean
+  /** §2.4: the client implements this capability, so it will use it. */
+  used: boolean
 }
 
-/**
- * What this client will use on a relay advertising `caps` (§2.4): the
- * intersection of the client's implemented capabilities and the set the
- * descriptor advertises. Empty means the client uses SPT/1 alone.
- */
-export function clientUses(caps?: number[]): string[] {
-  const advertised = new Set(caps ?? [])
-  const used = CLIENT_CAPABILITIES.filter((c) => advertised.has(c))
-  if (used.length === 0) return [WIRE_ID]
-  return [WIRE_ID, ...used.map(capabilityName)]
+/** Relay badges: the wire identifier plus each advertised capability,
+ * each marked with whether this client implements it. */
+export function relayBadges(caps?: number[]): RelayBadge[] {
+  const out: RelayBadge[] = [{ name: WIRE_ID, wire: true, used: true }]
+  for (const c of caps ?? []) {
+    out.push({ name: capabilityName(c), wire: false, used: CLIENT_CAPABILITIES.includes(c) })
+  }
+  return out
 }

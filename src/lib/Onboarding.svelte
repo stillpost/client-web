@@ -3,6 +3,7 @@
   import Postmark from './Postmark.svelte'
   import RelaySetup from './RelaySetup.svelte'
   import { recoverAccount } from './app.svelte'
+  import PhraseBoxes from './PhraseBoxes.svelte'
 
   let {
     onDone,
@@ -13,7 +14,7 @@
   let pickRelay = $state(false)
   let recovering = $state(false)
   let phraseTarget = $state('')
-  let phrase = $state('')
+  let phraseWords = $state<string[]>([])
   let busy = $state(false)
   let error = $state('')
   let note = $state('')
@@ -26,7 +27,7 @@
 
   function cancelRecover() {
     recovering = false
-    phrase = ''
+    phraseWords = []
     error = ''
     note = ''
   }
@@ -37,7 +38,7 @@
     error = ''
     note = ''
     try {
-      const res = await recoverAccount(phraseTarget, phrase)
+      const res = await recoverAccount(phraseTarget, phraseWords.join(' '))
       if (res.restored) {
         note = `Recovered @${res.username} with your contacts and settings.`
       } else {
@@ -77,17 +78,10 @@
           Enter the 24-word recovery phrase you saved when the account was created. Your keys are rebuilt from it on
           this device; nothing is sent anywhere until you continue.
         </p>
-        <textarea
-          class="phrase"
-          rows="4"
-          bind:value={phrase}
-          placeholder="24 words, separated by spaces"
-          spellcheck="false"
-          autocomplete="off"
-        ></textarea>
+        <PhraseBoxes oninput={(words) => (phraseWords = words)} />
         {#if error}<p class="err">{error}</p>{/if}
         {#if note}<p class="ok">{note}</p>{/if}
-        <button class="btn" disabled={busy || phrase.trim().split(/\s+/).length !== 24} onclick={recover}>
+        <button class="btn" disabled={busy || phraseWords.length !== 24} onclick={recover}>
           {busy ? 'Recovering…' : 'Recover'}
         </button>
         <button class="btn quiet" disabled={busy} onclick={cancelRecover}>Back</button>
@@ -191,20 +185,8 @@
     font-size: var(--t-sm);
     margin-top: -0.4rem;
   }
-  .phrase {
-    width: 100%;
-    resize: vertical;
-    font-family: var(--mono, ui-monospace, monospace);
-    font-size: var(--t-sm);
-    line-height: 1.6;
-    padding: 0.7rem 0.9rem;
-    border-radius: var(--radius-s);
-    border: 1px solid var(--rule);
-    background: var(--base, transparent);
-    color: inherit;
-  }
   .err {
-    color: var(--red, #b3455a);
+    color: var(--wax);
     font-size: var(--t-sm);
   }
   .ok {
