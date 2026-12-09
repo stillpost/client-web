@@ -91,7 +91,7 @@ export async function scanQr(
 ): Promise<string> {
   let stream: MediaStream
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } })
   } catch (e) {
     throw new Error(e instanceof Error && e.name === 'NotAllowedError' ? 'Camera access was declined.' : 'No camera available on this device.')
   }
@@ -99,6 +99,12 @@ export async function scanQr(
   try {
     video.srcObject = stream
     await video.play()
+    // Keep refocusing (where the browser allows it) instead of locking on the first guess.
+    try {
+      await stream.getVideoTracks()[0]?.applyConstraints({ advanced: [{ focusMode: 'continuous' } as any] })
+    } catch {
+      /* not every camera exposes focus control */
+    }
     guide = attachGuide(video)
     const detector = 'BarcodeDetector' in window ? new (window as any).BarcodeDetector({ formats: ['qr_code'] }) : undefined
     let frames = 0
