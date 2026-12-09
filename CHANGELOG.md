@@ -2,11 +2,26 @@
 
 ## Unreleased
 
-- SPT/1.1 §10 metadata padding rides in the core: letters and attachment
-  last chunks land on the published bucket ladder on send; received
-  chunks are stripped before reassembly. No user-visible change.
-- §9 Primary relay (`SPECIFICATION-1.1.md`) — reading and honouring the
-  contact's designated relay; spec drafted, implementation pending.
+- §9 Primary relay: contacts' designated-relay hint is read, verified,
+  and honoured; the descriptor refreshes every 6 hours and a changed
+  identity refuses the relay outright.
+- §10 Metadata padding rides in the core: letters and attachment last
+  chunks land on the published bucket ladder on send; received chunks
+  are stripped before reassembly. No user-visible change.
+- §12 Relay services: the storage row (quota probe with graceful
+  fallback), stream resume tokens across reconnects, and
+  rate-limit backoff capped at 5 minutes.
+- §2.4 Capability badges as version groups: what the relay advertises
+  (SPT/1, SPT/1.1 with its capabilities, click to expand) against what
+  this client uses, registry terms only.
+- §13 DNS discovery: `_spt1.` TXT records route an identity host to its
+  endpoint and are re-verified against the descriptor; DoH resolvers
+  race with a timeout so lookup failure is always the plain 1.0
+  fallback.
+- Fix: the badge group button crashed rendering (`class:wire` with no
+  binding), freezing any pane that showed badges on stale content.
+- Fix: the app version stamped 0.2.7 through the Boletus slices; it is
+  0.4.0 and follows the release ladder again.
 
 ## 0.4.0 — 2026-12-09
 
