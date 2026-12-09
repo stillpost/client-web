@@ -54,6 +54,34 @@ export async function readFrame(video: HTMLVideoElement, detector?: any): Promis
   return hit?.data ?? (await readSeal(video))
 }
 
+/** A framing guide over the camera: a dashed ring to fill with the code and a
+ * live status line, so it is visible that the camera is looking and what to
+ * change when it cannot read. Returns an updater and a remover. */
+function attachGuide(video: HTMLVideoElement) {
+  const host = video.parentElement
+  if (!host) return { tick: (_n: number) => {}, remove: () => {} }
+  if (getComputedStyle(host).position === 'static') host.style.position = 'relative'
+  const el = document.createElement('div')
+  el.setAttribute('aria-hidden', 'true')
+  el.style.cssText = 'position:absolute;inset:0;pointer-events:none;display:grid;place-items:center;'
+  el.innerHTML =
+    '<div style="width:62%;aspect-ratio:1;max-height:86%;border:3px dashed rgba(255,255,255,.85);border-radius:50%;box-shadow:0 0 0 999px rgba(0,0,0,.28)"></div>' +
+    '<div data-s style="position:absolute;bottom:.5rem;left:0;right:0;text-align:center;color:#fff;font-size:.85rem;text-shadow:0 1px 3px #000"></div>'
+  host.appendChild(el)
+  const status = el.querySelector('[data-s]') as HTMLElement
+  return {
+    tick(n: number) {
+      status.textContent =
+        n < 10
+          ? 'Looking for a code…'
+          : n < 30
+            ? 'Looking… fill the circle with the code and hold steady'
+            : 'Still nothing: move closer, tilt less, wait for focus'
+    },
+    remove: () => el.remove(),
+  }
+}
+
 /** Opens the camera and decodes QR frames until one matches `accept`, the
  * stream dies, or the caller cancels. Returns the payload. */
 export async function scanQr(
@@ -67,17 +95,22 @@ export async function scanQr(
   } catch (e) {
     throw new Error(e instanceof Error && e.name === 'NotAllowedError' ? 'Camera access was declined.' : 'No camera available on this device.')
   }
+  let guide = { tick: (_n: number) => {}, remove: () => {} }
   try {
     video.srcObject = stream
     await video.play()
+    guide = attachGuide(video)
     const detector = 'BarcodeDetector' in window ? new (window as any).BarcodeDetector({ formats: ['qr_code'] }) : undefined
+    let frames = 0
     while (!isCancelled()) {
+      guide.tick(frames++)
       const raw = await readFrame(video, detector)
       if (raw && accept(raw)) return raw
       await new Promise((r) => setTimeout(r, 200))
     }
     throw new Error('cancelled')
   } finally {
+    guide.remove()
     stream.getTracks().forEach((t) => t.stop())
   }
 }

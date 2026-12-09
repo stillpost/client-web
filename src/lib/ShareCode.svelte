@@ -40,7 +40,7 @@
       svg = ''
       return
     }
-    codeForText(text, { ring: 'var(--text)', accent: 'var(--pm-0)', size, waves: 'long', label })
+    codeForText(text, { ring: '#232746', accent: '#2e8b7a', size, waves: 'long', label })
       .then((s) => live && (svg = s))
       .catch(() => live && ((fits = false), (svg = '')))
     return () => {
@@ -73,11 +73,14 @@
     align-items: center;
     gap: 0.5rem;
   }
+  /* On white whatever the theme: a camera reads dark ink on light paper best. */
   .seal {
     display: flex;
     justify-content: center;
     line-height: 0;
-    padding: 0.5rem 0;
+    padding: 0.75rem;
+    background: #fff;
+    border-radius: 1rem;
   }
   /* A QR needs a light quiet zone whatever the theme. */
   .qr {
@@ -86,8 +89,13 @@
     border-radius: 0.75rem;
     line-height: 0;
   }
-  .qr :global(svg) {
-    max-width: 100%;
+  /* The generated SVG has only a viewBox; without a width it collapses to nothing. */
+  .qr :global(.qr-wrap) {
+    display: block;
+    width: min(14rem, 70vw);
+  }
+  .qr :global(.qr-svg svg) {
+    width: 100%;
     height: auto;
   }
 </style>
