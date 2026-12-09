@@ -7,7 +7,7 @@
   import Fingerprint from './Fingerprint.svelte'
   import ProtocolBadges from './ProtocolBadges.svelte'
 
-  let { onDone, startAt = null }: { onDone: () => void; startAt?: string | null } = $props()
+  let { onDone, startAt = null, onRecover = null }: { onDone: () => void; startAt?: string | null; onRecover?: ((relayId: string) => void) | null } = $props()
 
   type Step = 'lookup' | 'confirm' | 'account' | 'done'
   // Read once at mount; the dialog re-mounts this component via {#key}.
@@ -94,6 +94,12 @@
     if (!found) return
     await trustRelay(found)
     relayId = found.info.server_id
+    if (onRecover) {
+      // Recovery mode: the relay is trusted; the caller takes over from
+      // here with the phrase entry (SPT/1.1 §8.7).
+      onRecover(relayId)
+      return
+    }
     step = 'account'
   }
 

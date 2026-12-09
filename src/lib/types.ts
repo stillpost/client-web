@@ -89,6 +89,9 @@ export interface Relay {
     /** Device mirror (§15.9): letters older than this were requested from
      * a sibling device, so a later request doesn't ask for them again. */
     mirrorSince?: number
+    /** SPT/1.1 §8: the last generation stored in this account's sync slot;
+     * the next write is this + 1. */
+    syncGen?: number
   }
   lastSync?: number
   syncError?: string
