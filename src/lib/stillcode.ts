@@ -175,12 +175,61 @@ const dec = new TextDecoder()
 /** Reads a Stillcode from RGBA pixels. Returns the same text a QR would have
  * carried (`stillpost://<address>` or the pairing link), or null. */
 export async function readStillcode(rgba: Uint8ClampedArray, w: number, h: number): Promise<string | null> {
-  const luma = new Uint8Array(w * h)
-  for (let i = 0, j = 0; i < luma.length; i++, j += 4) luma[i] = (rgba[j] * 77 + rgba[j + 1] * 150 + rgba[j + 2] * 29) >> 8
+  return readLuma(bestChannel(rgba), w, h)
+}
+
+/** RGBA to one greyscale plane, choosing whichever of R, G, B or brightness
+ * has the most contrast: ink and paper that differ in colour but not in
+ * brightness (red on green) vanish in a plain luma conversion. */
+export function bestChannel(rgba: Uint8ClampedArray): Uint8Array {
+  const n = rgba.length >> 2
+  const sum = [0, 0, 0, 0]
+  const sq = [0, 0, 0, 0]
+  let cnt = 0
+  for (let i = 0; i < n; i += 7) {
+    const j = i * 4
+    const v = [rgba[j], rgba[j + 1], rgba[j + 2], (rgba[j] * 77 + rgba[j + 1] * 150 + rgba[j + 2] * 29) >> 8]
+    for (let c = 0; c < 4; c++) {
+      sum[c] += v[c]
+      sq[c] += v[c] * v[c]
+    }
+    cnt++
+  }
+  let best = 3
+  let bestVar = -1
+  for (let c = 3; c >= 0; c--) {
+    const m = sum[c] / cnt
+    const v = sq[c] / cnt - m * m
+    // prefer brightness unless a channel is clearly better
+    if (v > bestVar * (c === 3 ? 1 : 1.5) || bestVar < 0) {
+      if (c === 3 || v > bestVar * 1.5) {
+        best = c
+        bestVar = v
+      }
+    }
+  }
+  const out = new Uint8Array(n)
+  if (best === 3) for (let i = 0, j = 0; i < n; i++, j += 4) out[i] = (rgba[j] * 77 + rgba[j + 1] * 150 + rgba[j + 2] * 29) >> 8
+  else for (let i = 0, j = best; i < n; i++, j += 4) out[i] = rgba[j]
+  return out
+}
+
+function lumaB64(luma: Uint8Array): string {
   let bin = ''
   const CH = 0x8000
   for (let i = 0; i < luma.length; i += CH) bin += String.fromCharCode(...luma.subarray(i, i + CH))
-  const hit = await core<{ kind: number; data: string } | null>('stillcode_decode', { w, h, luma: btoa(bin) })
+  return btoa(bin)
+}
+
+/** Where a code's ring is in a greyscale frame (pixels), found without
+ * reading the cells, so a scanner can aim at a code it cannot read yet. */
+export async function locateLuma(luma: Uint8Array, w: number, h: number): Promise<{ cx: number; cy: number; r: number; conf: number } | null> {
+  return core<{ cx: number; cy: number; r: number; conf: number } | null>('stillcode_locate', { w, h, luma: lumaB64(luma) })
+}
+
+/** Reads a Stillcode from a greyscale frame (w*h bytes). */
+export async function readLuma(luma: Uint8Array, w: number, h: number): Promise<string | null> {
+  const hit = await core<{ kind: number; data: string } | null>('stillcode_decode', { w, h, luma: lumaB64(luma) })
   if (!hit) return null
   const bytes = Uint8Array.from(hit.data.match(/../g) ?? [], (x) => parseInt(x, 16))
   if (hit.kind === KIND_VERIFY) return bytes.length === 25 ? `${VERIFY_PREFIX}${BigInt('0x' + hit.data).toString().padStart(60, '0')}` : null

@@ -75,6 +75,32 @@ for (const text of [`stillpost:verify:${digits}`, `stillpost:verify:${'0'.repeat
   const f2 = frame(await codeForText(text, style), { width: 440, rotate: 77 })
   assert.equal(await readStillcode(f2.rgba, f2.w, f2.h), text, text)
 }
+// Camera conditions: low contrast, glare, blur, over-sharpening, noise, and
+// ink that differs from the paper in colour but not in brightness.
+async function cam(ink: string, paper: string, width: number, post: string[]) {
+  const sv = await addressCode(address, { ...style, ring: ink, accent: ink })
+  const svgPath = join(dir, 'k.svg')
+  const png = join(dir, 'k.png')
+  const out = join(dir, 'k2.png')
+  writeFileSync(svgPath, sv)
+  execFileSync('resvg', ['--background', paper, '-w', String(width), svgPath, png])
+  execFileSync('magick', [png, '-background', '#808080', '-bordercolor', '#808080', '-border', '40', ...post, out])
+  const [w, h] = execFileSync('magick', ['identify', '-format', '%w %h', out]).toString().split(' ').map(Number)
+  const rgba = new Uint8ClampedArray(execFileSync('magick', [out, '-depth', '8', 'rgba:-'], { maxBuffer: 1 << 27 }))
+  return { rgba, w, h }
+}
+for (const [name, ink, paper, width, post] of [
+  ['washed out (low contrast)', '#232746', '#f7f7f5', 360, ['+level', '70%,92%']],
+  ['glare gradient', '#232746', '#f7f7f5', 380, ['(', '-size', '500x500', 'gradient:#000000-#707070', ')', '-compose', 'screen', '-composite']],
+  ['blurred', '#232746', '#f7f7f5', 360, ['-blur', '0x3']],
+  ['over-sharpened', '#232746', '#f7f7f5', 360, ['-blur', '0x2', '-unsharp', '0x4+3+0']],
+  ['dim and noisy', '#232746', '#f7f7f5', 380, ['+level', '0%,45%', '-attenuate', '0.35', '+noise', 'Gaussian']],
+  ['red ink on green, equal brightness', '#ff0000', '#008200', 360, []],
+] as const) {
+  const f = await cam(ink, paper, width, [...post])
+  assert.equal(await readStillcode(f.rgba, f.w, f.h), `stillpost://${address}`, name)
+}
+
 // the real pairing link (a 32-character code) fits as a packed Stillcode
 const pairText = 'stillpost://pair?host=stillpost.dev&code=M9DK-WYNM-PY2J-GDW8-K3XQ-75BC-DVCJ-BCGR'
 const fp = frame(await codeForText(pairText, style), { width: 440, rotate: 31 })
@@ -87,4 +113,4 @@ await assert.rejects(codeForText('stillpost://' + 'x'.repeat(60) + '@very.long.e
 const blank = new Uint8ClampedArray(300 * 300 * 4).fill(180)
 assert.equal(await readStillcode(blank, 300, 300), null, 'blank frame')
 
-console.log('stillcode: addresses and pairing codes survive rotation, mirroring and scale; blank frames read as nothing')
+console.log('stillcode: addresses and pairing codes survive rotation, mirroring, scale and camera conditions (washed out, glare, blur, over-sharpening, noise, colour); blank frames read as nothing')
