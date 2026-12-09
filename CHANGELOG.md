@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Favicon follows the light/dark scheme on mobile too: PNG favicons per scheme (for browsers that ignore the SVG's media query) and a monochrome icon for Android's themed app icons.
+
 - Dark (Mocha) Open Graph image; PWA manifest colours follow the new logo.
 
 - New logo, wordmark, icons (favicon, PWA, maskable, touch icon) and Open
