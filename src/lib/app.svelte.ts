@@ -996,6 +996,8 @@ export async function safetyCode(contactId: string): Promise<string> {
 
 export function markRead(convId: string) {
   const c = app.vault.conversations[convId]
+  const tail = c?.messages[c.messages.length - 1]
+  if (c && tail) c.readUntil = Math.max(c.readUntil ?? 0, tail.at)
   if (c && c.unread) {
     c.unread = 0
     void persist()
@@ -2096,6 +2098,7 @@ async function receiveGroupText(relay: Relay, item: FetchItem): Promise<boolean>
     conv.updatedAt = Math.max(conv.updatedAt, out.created_at)
     delete conv.archivedAt
     if (app.selectedConversation !== conv.id || document.hidden) conv.unread++
+    else conv.readUntil = Math.max(conv.readUntil ?? 0, out.created_at)
   }
   return true
 }
@@ -2461,6 +2464,7 @@ async function handleItems(relay: Relay, id: Identity, items: FetchItem[]) {
         conv.updatedAt = Math.max(conv.updatedAt, msg.created_at)
         delete conv.archivedAt
         if (stored.from === 'them' && (app.selectedConversation !== conv.id || document.hidden)) conv.unread++
+        else if (stored.from === 'them') conv.readUntil = Math.max(conv.readUntil ?? 0, stored.at)
         if (stored.from === 'them') notifyArrival(contactName(contact, relay.id))
         mirrorMessage(relay, contact.accountId, stored, { root: item.sender_root_spki, username: item.sender_username })
       }
@@ -2506,6 +2510,7 @@ interface MirrorPayload {
   message?: Partial<Message>
   items?: { conv: string; root?: string; username?: string; message: Partial<Message> }[]
   at?: number // read watermark
+  reads?: { conv: string; at: number }[] // read: a whole account's watermarks, sent with a backfill
   since?: number // sync-req: send everything after this
 }
 
@@ -2568,6 +2573,28 @@ function mirrorMessage(relay: Relay, conv: string, m: Message, who?: { root: str
   void mirror(relay, { kind: 'msg', conv, root: who?.root, username: who?.username, message: mirrorable(m) })
 }
 
+/** How far this device knows the account has read a conversation. Older
+ * vaults have no watermark: derive it from the unread count. */
+function readWatermark(c: Conversation): number {
+  if (c.readUntil) return c.readUntil
+  const last = c.messages[c.messages.length - 1]
+  if (!last) return 0
+  if (!c.unread) return last.at
+  const them = c.messages.filter((m) => m.from === 'them')
+  const firstUnread = them[Math.max(0, them.length - c.unread)]
+  return firstUnread ? firstUnread.at - 1 : 0
+}
+
+/** A sibling read this conversation up to `at`: raise the watermark and
+ * recount, so the result is right whichever of the letters and the
+ * watermark arrives first. */
+function applyReadMark(relay: Relay, contactId: string, at: number) {
+  const conv = app.vault.conversations[`${relay.id}:${contactId}`]
+  if (!conv || !at) return
+  conv.readUntil = Math.max(conv.readUntil ?? 0, at)
+  conv.unread = conv.messages.filter((m) => m.from === 'them' && m.at > conv.readUntil!).length
+}
+
 async function applyMirror(relay: Relay, msg: Opened) {
   let p: MirrorPayload
   try {
@@ -2597,7 +2624,7 @@ async function applyMirror(relay: Relay, msg: Opened) {
     conv.messages.sort((a, b) => a.at - b.at)
     conv.updatedAt = Math.max(conv.updatedAt, m.at)
     if (m.attachment) autoFetch(conv.id, m.id)
-    if (m.from === 'them' && (app.selectedConversation !== conv.id || document.hidden)) {
+    if (m.from === 'them' && m.at > (conv.readUntil ?? 0) && (app.selectedConversation !== conv.id || document.hidden)) {
       conv.unread++
       notifyArrival('')
     } else if (m.from === 'them') void sendReadReceipt(conv)
@@ -2606,10 +2633,9 @@ async function applyMirror(relay: Relay, msg: Opened) {
     applyOne({ conv: p.conv!, root: p.root, username: p.username, message: p.message })
   } else if (p.kind === 'batch' && p.items) {
     for (const item of p.items) applyOne(item)
-  } else if (p.kind === 'read' && p.conv) {
-    const conv = app.vault.conversations[`${relay.id}:${p.conv}`]
-    const last = conv?.messages[conv.messages.length - 1]
-    if (conv && last && last.at <= (p.at ?? 0)) conv.unread = 0
+  } else if (p.kind === 'read') {
+    if (p.conv) applyReadMark(relay, p.conv, p.at ?? 0)
+    for (const r of p.reads ?? []) applyReadMark(relay, r.conv, r.at)
   } else if (p.kind === 'sync-req') {
     void serveSyncReq(relay, p.since ?? 0)
   }
@@ -2620,12 +2646,22 @@ async function applyMirror(relay: Relay, msg: Opened) {
  * given point, oldest first, in bounded batches. */
 async function serveSyncReq(relay: Relay, since: number) {
   const items: MirrorPayload['items'] = []
+  const reads: { conv: string; at: number }[] = []
+  let full = false
   for (const conv of Object.values(app.vault.conversations)) {
-    if (conv.relayId !== relay.id) continue
+    if (conv.relayId !== relay.id || !conv.contactId) continue
     const contact = app.vault.contacts[conv.contactId]
+    // how far this account has read it, so the new device does not show
+    // every backfilled letter as unread
+    const at = readWatermark(conv)
+    if (at > 0) reads.push({ conv: conv.contactId, at })
+    if (full) continue
     for (const m of conv.messages) {
       if (m.at <= since || m.from === 'event' || m.id.startsWith('local-')) continue
-      if (items.length >= MIRROR_BACKFILL_CAP) return
+      if (items.length >= MIRROR_BACKFILL_CAP) {
+        full = true
+        break
+      }
       items.push({
         conv: conv.contactId,
         root: contact?.rootSpki,
@@ -2638,6 +2674,7 @@ async function serveSyncReq(relay: Relay, since: number) {
   for (let i = 0; i < items.length; i += MIRROR_BATCH) {
     await mirror(relay, { kind: 'batch', items: items.slice(i, i + MIRROR_BATCH) })
   }
+  for (let i = 0; i < reads.length; i += 100) await mirror(relay, { kind: 'read', reads: reads.slice(i, i + 100) })
 }
 
 /** Asks the account's other devices for everything this one lacks (§15.9).

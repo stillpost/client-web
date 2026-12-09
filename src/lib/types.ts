@@ -199,6 +199,9 @@ export interface Conversation {
   groupId?: string
   messages: Message[]
   unread: number
+  /** Read watermark: letters at or before this unix time have been read on
+   * some device of the account. Travels between devices with the backfill. */
+  readUntil?: number
   updatedAt: number
   /** Unix time the conversation was pinned; pinned chats float to the
    * top of the list, newest first within the pinned block. */
