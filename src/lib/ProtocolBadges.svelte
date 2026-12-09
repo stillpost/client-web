@@ -14,15 +14,15 @@
 <div class="caps" role="list">
   {#each relayBadges(caps) as b, i (i)}
     <span class="cap" class:used={b.used} class:wire={b.wire} role="listitem" title={b.used ? 'This client uses this capability' : 'This client does not implement this capability'}>
-      {#if !b.wire}
-        <svg class="mark" viewBox="0 0 16 16" aria-hidden="true">
-          {#if b.used}
-            <path d="M3 8.5 6.5 12 13 4.5" />
-          {:else}
-            <path d="M4.5 4.5 11.5 11.5 M11.5 4.5 4.5 11.5" />
-          {/if}
-        </svg>
-      {/if}{b.name}
+      <!-- §2.4: the icon marks what this client will use; the wire
+           identifier is always in use, so it carries the check too. -->
+      <svg class="mark" viewBox="0 0 16 16" aria-hidden="true">
+        {#if b.used}
+          <path d="M3 8.5 6.5 12 13 4.5" />
+        {:else}
+          <path d="M4.5 4.5 11.5 11.5 M11.5 4.5 4.5 11.5" />
+        {/if}
+      </svg>{b.name}
     </span>
   {/each}
 </div>

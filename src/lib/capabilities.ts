@@ -12,8 +12,9 @@ export const CAPABILITY_NAMES: Record<number, string> = {
   3: 'PRIMARY_RELAY',
 }
 
-/** Capability codes this client implements. Grows as slices land. */
-export const CLIENT_CAPABILITIES = [1, 2]
+/** Capability codes this client implements. Grows as slices land; 3
+ * (PRIMARY_RELAY) rode in with the §9 publish/parse work. */
+export const CLIENT_CAPABILITIES = [1, 2, 3]
 
 export function capabilityName(code: number): string {
   return CAPABILITY_NAMES[code] ?? `capability ${code}`
