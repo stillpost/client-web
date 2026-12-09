@@ -822,6 +822,9 @@ import { formatSize } from './attachments'
               <div><dt>One-time keys ready</dt><dd class="tabular">{relay.account.prekeys.length}</dd></div>
               <div><dt>Running</dt><dd class="tabular">{APP_VERSION}</dd></div>
               <div><dt>Last checked</dt><dd>{relay.lastSync ? formatWhen(relay.lastSync, true) : 'Not yet'}</dd></div>
+              {#if relay.quota}
+                <div><dt>Attachment storage</dt><dd class="tabular">{relay.quota.quota ? `${formatSize(relay.quota.used)} of ${formatSize(relay.quota.quota)}` : `${formatSize(relay.quota.used)} (no limit)`}</dd></div>
+              {/if}
               {#if relay.rejected}<div><dt>Discarded letters</dt><dd class="tabular warn">{relay.rejected} failed verification</dd></div>{/if}
             </dl>
             {#if relay.brokenPin}<p class="error">{relay.brokenPin}</p>{:else if relay.syncError}<p class="error">{relay.syncError}</p>{/if}

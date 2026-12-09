@@ -62,6 +62,7 @@ export const Op = {
   /** SPT/1.1 §8: Note-to-Self sync slot (the backup container). */
   syncPut: 23,
   syncGet: 24,
+  quotaGet: 25,
 } as const
 
 const HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'))

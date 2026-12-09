@@ -100,6 +100,12 @@ export interface Relay {
   /** Set when a re-fetched descriptor presents a different server id —
    * a broken pin. The relay is refused until the user re-trusts it. */
   brokenPin?: string
+  /** SPT/1.1 §12.1: the relay's stream resume token, opaque; carried on
+   * the next reconnect. In-memory only. */
+  resumeToken?: string
+  /** SPT/1.1 §12.2: transfer-storage usage probed via QUOTA_GET;
+   * undefined until a successful probe. */
+  quota?: { used: number; quota: number }
   rejected: number // envelopes that failed verification and were discarded
 }
 

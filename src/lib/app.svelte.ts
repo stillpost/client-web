@@ -2116,6 +2116,9 @@ function autoFetch(convId: string, messageId: string) {
 
 let syncTimer: ReturnType<typeof setInterval> | null = null
 const syncing = new Set<string>()
+// Relays that answered UNSUPPORTED_OPERATION to §12.2 QUOTA_GET, so the
+// probe is not repeated.
+const quotaUnsupported = new Set<string>()
 
 function startSync() {
   if (syncTimer) return
@@ -2843,6 +2846,18 @@ export async function syncRelay(relay: Relay) {
       // from every active device, so it must never be routine.
       if (res.prekeys_left === undefined) void reconcilePrekeys(relay, id)
       await ensureFreshManifest(relay, id)
+      // SPT/1.1 §12.2: probe the quota once; a relay without the op is
+      // not probed again (UNSUPPORTED_OPERATION).
+      if (!relay.quota && !quotaUnsupported.has(relay.id)) {
+        try {
+          const q = await control<Record<string, number>>(id, relay.info, relay.url, Op.quotaGet, {})
+          relay.quota = { used: q['0'], quota: q['1'] }
+        } catch (e) {
+          // §12.2: a relay without QUOTA_GET answers UNSUPPORTED_OPERATION;
+          // don't ask again this session.
+          if (e instanceof RelayError && e.status === 'UNSUPPORTED_OPERATION') quotaUnsupported.add(relay.id)
+        }
+      }
       await syncContainer(relay, id)
     })
     relay.lastSync = now()
@@ -2949,7 +2964,8 @@ function connectStream(relay: Relay) {
   ws.onopen = async () => {
     try {
       const id = await identity()
-      const req = await core<{ blob: string; request_id: string }>('control_request', { identity: id, relay: relay.info, op: Op.subscribe, body: {}, now: now() })
+      const subBody = relay.resumeToken ? { resume_token: relay.resumeToken } : {}
+      const req = await core<{ blob: string; request_id: string }>('control_request', { identity: id, relay: relay.info, op: Op.subscribe, body: subBody, now: now() })
       l.requestId = req.request_id
       ws.send(fromHex(req.blob))
     } catch {
@@ -2970,6 +2986,9 @@ function connectStream(relay: Relay) {
         ws.close()
         return
       }
+      // SPT/1.1 §12.1: carry the relay's fresh resume token opaquely.
+      const rt = (out.body as { resume_token?: string }).resume_token
+      if (rt) relay.resumeToken = rt
       app.streams[relay.id] = 'live'
       backoff.delete(relay.id)
       relay.syncError = undefined
