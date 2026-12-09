@@ -142,7 +142,7 @@ class SealAssist {
         return
       }
     }
-    if (this.stable >= 3 && now - this.lastFocus > 2500) {
+    if (this.stable >= 3 && now - this.lastFocus > 1200) {
       this.lastFocus = now
       const pt = { x: ring.cx / vw, y: ring.cy / vh }
       await track.applyConstraints({ advanced: [{ focusMode: 'single-shot', pointsOfInterest: [pt] } as any] }).catch(() => {})
@@ -297,9 +297,16 @@ export async function scanQr(
     await video.play()
     // Keep refocusing (where the browser allows it) instead of locking on the first guess.
     try {
-      await stream.getVideoTracks()[0]?.applyConstraints({ advanced: [{ focusMode: 'continuous' } as any] })
+      const t = stream.getVideoTracks()[0]
+      // a first focus pass at the centre of the frame, where the code is held, then back to continuous
+      await t?.applyConstraints({ advanced: [{ focusMode: 'single-shot', pointsOfInterest: [{ x: 0.5, y: 0.5 }] } as any] })
+      setTimeout(() => t?.applyConstraints({ advanced: [{ focusMode: 'continuous' } as any] }).catch(() => {}), 1200)
     } catch {
-      /* not every camera exposes focus control */
+      try {
+        await stream.getVideoTracks()[0]?.applyConstraints({ advanced: [{ focusMode: 'continuous' } as any] })
+      } catch {
+        /* not every camera exposes focus control */
+      }
     }
     guide = attachGuide(video)
     const assist = new SealAssist(guide)
