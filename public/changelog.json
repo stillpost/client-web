@@ -8,7 +8,7 @@
       "items": [
         "Recovery phrase backup with a 24-word phrase (SPT-012)",
         "Device revocation that actually locks other devices out, and manifest refresh",
-        "Note-to-Self sync: your backup container follows you between devices",
+        "Account sync: your backup container follows you between devices",
         "Relay badges now show what the relay advertises and what this client uses, grouped by version",
         "Descriptor refresh: a relay presenting a different key is refused loudly",
         "Metadata padding: letters and attachments land on a size ladder so sizes leak less",

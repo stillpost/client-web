@@ -2877,12 +2877,12 @@ async function ensureFreshManifest(relay: Relay, id: Identity): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// Note-to-Self sync (SPT/1.1 §8): the backup container lives in the
+// account sync (SPT/1.1 §8): the backup container lives in the
 // account's own slot on the relay, so a fresh install holding the recovery
 // phrase can pull it back (§8.7).
 // ---------------------------------------------------------------------------
 
-/** True when this relay advertises NOTE_TO_SELF_SYNC (capability 1, §8.1). */
+/** True when this relay advertises ACCOUNT_SYNC (capability 1, §8.1). */
 function hasSync(relay: Relay): boolean {
   return (relay.info.capabilities ?? []).includes(1)
 }

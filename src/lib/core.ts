@@ -59,7 +59,7 @@ export const Op = {
   accountDelete: 21,
   /** SPT/1.1 §5.1: publish the complete root-signed manifest set. */
   manifestUpdate: 22,
-  /** SPT/1.1 §8: Note-to-Self sync slot (the backup container). */
+  /** SPT/1.1 §8: account sync slot (the backup container). */
   syncPut: 23,
   syncGet: 24,
   quotaGet: 25,

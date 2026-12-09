@@ -9,7 +9,7 @@ export const WIRE_ID = 'SPT/1'
 
 /** Capability codes assigned by SPECIFICATION-1.1 §2.1, Appendix A.6. */
 export const CAPABILITY_NAMES: Record<number, string> = {
-  1: 'NOTE_TO_SELF_SYNC',
+  1: 'ACCOUNT_SYNC',
   2: 'DEVICE_REVOCATION',
   3: 'PRIMARY_RELAY',
 }
