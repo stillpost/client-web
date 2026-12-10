@@ -1,4 +1,4 @@
-// Client-side image compression for attachments (product plan §14.2):
+// Client-side image compression for attachments (the design):
 // downscale to a sane long edge and re-encode, keeping the result only
 // when it is actually smaller than the original. Photos shrink by 3-10x;
 // screenshots, PNG line art and tiny images often don't, and those pass

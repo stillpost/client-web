@@ -1,4 +1,4 @@
-// Encrypted local persistence (product plan §8.1: no private keys in
+// Encrypted local persistence (the design: no private keys in
 // localStorage or JavaScript-readable storage; encrypt local state).
 //
 // The vault is one JSON document sealed with AES-256-GCM under a
