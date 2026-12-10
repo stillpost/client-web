@@ -74,6 +74,9 @@ Stillcode scanning and read state that follows you, plus the Stillpost Protocol 
 
 SPT/1.1 §8 Note-to-Self sync.
 
+- Device management: list your devices, revoke one (with a disclosure of what the relay
+  drops from its queue), refresh the device manifest on a cadence, and a last-resort
+  delivery disclosure.
 - Note-to-Self sync: the account's container syncs to the relay's
   one-slot store (debounced, at most one write a minute); a fresh
   install recovers the whole account from the 24-word recovery phrase
