@@ -9,12 +9,12 @@ WebAssembly and loaded from `src/wasm/`.
 
 ## Layout
 
-- `src/lib/` — the app: vault and sync, calls, attachments, the interface.
-- `src/wasm/` — the compiled protocol core (generated; rebuild with
+- `src/lib/`: the app: vault and sync, calls, attachments, the interface.
+- `src/wasm/`: the compiled protocol core (generated; rebuild with
   `scripts/build-wasm.sh`).
-- `public/` — service worker, manifest, changelog.
-- `test/` — unit tests for the SFrame codec and markdown rendering.
-- `deploy/` — container build and nginx config for self-hosting.
+- `public/`: service worker, manifest, changelog.
+- `test/`: unit tests for the SFrame codec and markdown rendering.
+- `deploy/`: container build and nginx config for self-hosting.
 
 ## Develop
 
